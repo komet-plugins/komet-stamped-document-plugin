@@ -97,6 +97,7 @@ class PageInlineIT {
     @BeforeAll
     void setup() {
         assertTrue(PB_STARTER_DATA.exists(), "Starter data must be present at " + PB_STARTER_DATA.getAbsolutePath());
+        HeadlessFx.select();
         try {
             Platform.startup(() -> { });
         } catch (IllegalStateException alreadyStarted) {

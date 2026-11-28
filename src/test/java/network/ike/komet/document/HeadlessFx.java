@@ -17,9 +17,10 @@ package network.ike.komet.document;
 
 /**
  * Selects Monocle's headless JavaFX platform for a test that needs the FX thread and a scene
- * graph but asserts nothing the native toolkit renders: no text metrics, no pixels, no layout
- * measured against Typst. Call it before {@code Platform.startup}; each test class runs in a JVM
- * of its own, so the choice holds for that class alone.
+ * graph. Every JavaFX test in the working set selects it, the Page layout tests that compare
+ * JavaFX's pages with Typst's included: they pass under Monocle's text as well (2026-11-28).
+ * Call it before {@code Platform.startup}; each test class runs in a JVM of its own, so the
+ * choice holds for that class alone.
  *
  * <p>Why: the native macOS toolkit started by a user with no login session (a TeamCity agent run
  * as a LaunchDaemon) makes macOS 26 print an {@code NSXPCSharedListener ... 'ClientCallsAuxiliary'}
@@ -34,9 +35,10 @@ package network.ike.komet.document;
  * try a narrower card, put the node in a {@code StackPane} and set its max width, as
  * {@code TableStackIT} does.</p>
  *
- * <p>Tests whose assertions depend on native rendering ({@code PageDiagramIT},
- * {@code PageInlineIT}, {@code PageTableIT}) keep the native toolkit; the working set's
- * {@code .mvn/build-report.yaml} ignores that one macOS line for them.</p>
+ * <p>The native toolkit also starts a display link as its timer class loads, with no setting
+ * to turn it off. On a build agent whose display is asleep, every JVM that started it printed
+ * four {@code CVDisplayLink ... error: -6661} lines, until the Page layout tests moved to
+ * Monocle too.</p>
  */
 public final class HeadlessFx {
 
