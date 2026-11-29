@@ -295,6 +295,75 @@ class KeptHereDocumentsIT {
         SharedDocuments.delete(List.of(anchor), "Ada");
     }
 
+    @Test
+    void aDocumentKeptHereIsAffirmedRefutedAndCommentedOnInTheKnowledgeBase() throws Exception {
+        PublicId anchor = KeptHereDocuments.newDocument("Reviewed case", edit, false).anchor();
+        long rootBlock = GitDocumentMaterializer.load(anchor, true).orElseThrow().root().nid();
+        DocumentEditor.addBlock(anchor, rootBlock, Block.Kind.PARAGRAPH, "A finding to review.", edit);
+        assertEquals(DocumentFiles.Outcome.SAVED_HERE, DocumentFiles.saveHere(anchor).outcome());
+        long line = lineNid(anchor, "A finding to review.");
+
+        PublicId affirmation = SharedDocuments.annotate(anchor, design.knowledge.stamp.adoc.model.AnnotationKind.AFFIRMATION, List.of(line), "", edit);
+        GitDocumentMaterializer.StoredLine affirmed = storedLine(anchor, "A finding to review.");
+        assertEquals(1, affirmed.affirmers().size(), "an affirmation needs no words");
+        assertEquals(edit.getAuthorNidForChanges(), affirmed.affirmers().getFirst().authorNid(), "the person's");
+        assertEquals(DataKind.LOCAL, EntityBoundaries.kindOf(EntityService.get().nidForPublicId(affirmation)),
+                "written under the document's own module, so it goes where the document goes");
+        assertEquals(DocumentEditor.versions(anchor).getFirst().nid(), affirmed.inForce().getFirst().reviewedStamp(), "of the version last saved");
+
+        assertThrows(SharedDocuments.Refused.class, () -> SharedDocuments.annotate(anchor,
+                design.knowledge.stamp.adoc.model.AnnotationKind.REFUTATION, List.of(line), " ", edit), "a refutation says why");
+        SharedDocuments.annotate(anchor, design.knowledge.stamp.adoc.model.AnnotationKind.REFUTATION, List.of(line), "The cough was shorter.", edit);
+        SharedDocuments.annotate(anchor, design.knowledge.stamp.adoc.model.AnnotationKind.COMMENT, List.of(line), "Ask the clinician.", edit);
+        GitDocumentMaterializer.StoredLine reviewed = storedLine(anchor, "A finding to review.");
+        assertEquals(1, reviewed.refuters().size());
+        assertTrue(reviewed.affirmers().isEmpty(), "a person's latest judgment stands, as for any document");
+        assertEquals(2, reviewed.inForce().size(), "the refutation and the comment");
+
+        // an edit not yet saved is not annotated
+        DocumentEditor.editBlock(anchor, paragraphOf(anchor, "A finding to review."), "A finding, edited.\n", edit);
+        long pendingLine = GitDocumentMaterializer.load(anchor, true).orElseThrow().lines().stream()
+                .filter(l -> l.text().equals("A finding, edited.")).findFirst().orElseThrow().nid();
+        SharedDocuments.Refused pending = assertThrows(SharedDocuments.Refused.class, () -> SharedDocuments.annotate(anchor,
+                design.knowledge.stamp.adoc.model.AnnotationKind.AFFIRMATION, List.of(pendingLine), "", edit));
+        assertTrue(pending.getMessage().contains("not yet saved"), pending.getMessage());
+        assertTrue(DocumentEditor.cancel(anchor));
+
+        // Retract… withdraws it: it stays in the history, withdrawn by the person
+        GitDocumentMaterializer.StoredAnnotation toWithdraw = storedLine(anchor, "A finding to review.").inForce().stream()
+                .filter(a -> a.kind() == design.knowledge.stamp.adoc.model.AnnotationKind.REFUTATION).findFirst().orElseThrow();
+        assertEquals(1, SharedDocuments.retractHere(anchor, List.of(toWithdraw), edit));
+        GitDocumentMaterializer.StoredLine after = storedLine(anchor, "A finding to review.");
+        assertTrue(after.refuters().isEmpty(), "withdrawn");
+        assertTrue(after.affirmers().isEmpty(), "the judgment it had replaced does not come back");
+        GitDocumentMaterializer.StoredAnnotation withdrawn = after.annotations().stream()
+                .filter(a -> a.kind() == design.knowledge.stamp.adoc.model.AnnotationKind.REFUTATION).findFirst().orElseThrow();
+        assertTrue(withdrawn.retracted());
+        assertEquals(edit.getAuthorNidForChanges(), withdrawn.retractedBy().authorNid());
+        assertEquals(1, after.inForce().size(), "the comment stands");
+
+        // a document saved in a file is annotated by commits in its repository
+        Path dir = repository("annotated-in-git");
+        Files.writeString(dir.resolve("filed.adoc"), "= Filed\n\nA line.\n");
+        commit(dir, "Write it", "Ada Lovelace", "ada@example.test");
+        PublicId filed = GitDocumentMaterializer.materialize(dir, dir.resolve("filed.adoc")).anchor();
+        assertThrows(SharedDocuments.Refused.class, () -> SharedDocuments.annotate(filed,
+                design.knowledge.stamp.adoc.model.AnnotationKind.AFFIRMATION, List.of(lineNid(filed, "A line.")), "", edit));
+        SharedDocuments.delete(List.of(anchor), "Ada");
+    }
+
+    private static long lineNid(PublicId anchor, String text) {
+        return storedLine(anchor, text).nid();
+    }
+
+    private static GitDocumentMaterializer.StoredLine storedLine(PublicId anchor, String text) {
+        return GitDocumentMaterializer.load(anchor).orElseThrow().lines().stream().filter(l -> l.text().equals(text)).findFirst().orElseThrow();
+    }
+
+    private static long paragraphOf(PublicId anchor, String firstLine) {
+        return paragraph(anchor, firstLine);
+    }
+
     private static KlTrashItem trashed(DocumentTrashProvider provider, String name) {
         return provider.items().stream().filter(item -> item.name().equals(name)).findFirst().orElseThrow();
     }

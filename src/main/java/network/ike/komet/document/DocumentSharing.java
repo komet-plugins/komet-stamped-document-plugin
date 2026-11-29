@@ -292,7 +292,7 @@ public final class DocumentSharing {
      * Lets a dialog grow to its whole text: an alert sized to its first layout cuts a long sentence
      * off with an ellipsis, and here the last words are the warning about real patients.
      */
-    private static void showWhole(Alert ask) {
+    static void showWhole(javafx.scene.control.Dialog<?> ask) {
         ask.getDialogPane().setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);
         ask.getDialogPane().setPrefWidth(520);
         ask.setResizable(true);

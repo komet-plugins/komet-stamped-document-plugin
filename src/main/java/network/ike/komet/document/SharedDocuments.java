@@ -379,10 +379,10 @@ public final class SharedDocuments {
         }
     }
 
-    // ── a comment without the file ───────────────────────────────────────────
+    // ── annotations without the file ─────────────────────────────────────────
 
     /**
-     * Comments on lines of a shared document whose file is not on this computer. The comment is the
+     * Comments on lines of a document whose file is not on this computer. The comment is the
      * person's, written under the document's module, so it goes to everyone the document goes to. Where the
      * file is here a comment is a commit in its repository, as it is for any document.
      *
@@ -394,34 +394,129 @@ public final class SharedDocuments {
      * @throws Refused why nothing was written
      */
     public static PublicId comment(PublicId anchor, List<Long> lines, String text, EditCoordinate edit) {
+        return annotate(anchor, AnnotationKind.COMMENT, lines, text, edit);
+    }
+
+    /**
+     * Annotates lines of a document whose file is not on this computer, in the knowledge base, under
+     * the document's own module, as the person (decision 8 of {@code plan-2026-11-28-documents-kept-only-here},
+     * settled by KEC on 2026-11-28). On a document kept only in this knowledge base it is a comment, an
+     * affirmation or a refutation; on a shared document whose file is elsewhere, a comment, since its
+     * file, which others have, is its record. There is no commit for it to go in, so it is not signed.
+     * Where the file is here an annotation is a commit in its repository, as it is for any document.
+     *
+     * @param anchor the document's anchor
+     * @param kind   a comment, an affirmation or a refutation
+     * @param lines  the nids of the lines, each as last saved
+     * @param text   what the person says: a comment's and a refutation's are needed, an affirmation's may be empty
+     * @param edit   the edit coordinate of the person
+     * @return the annotation's identity
+     * @throws Refused why nothing was written
+     */
+    public static PublicId annotate(PublicId anchor, AnnotationKind kind, List<Long> lines, String text, EditCoordinate edit) {
         if (!noFileHere(anchor)) {
-            throw new Refused("A comment on this document is a commit in its repository.");
+            throw new Refused("An annotation of this document is a commit in its repository.");
         }
-        if (text == null || text.isBlank()) {
-            throw new Refused("A comment needs text.");
+        if (kind == AnnotationKind.RETRACTION) {
+            throw new Refused("A retraction withdraws an annotation; it is not one of its own.");
+        }
+        if (kind != AnnotationKind.COMMENT && !keptHereOnly(anchor)) {
+            throw new Refused(kind.label() + " is a commit in the document's repository, which is not on this computer. You can comment on it.");
+        }
+        String said = text == null ? "" : text.strip();
+        if (said.isEmpty() && kind != AnnotationKind.AFFIRMATION) {
+            throw new Refused(kind == AnnotationKind.REFUTATION ? "A refutation says why." : "A comment needs text.");
         }
         if (lines.isEmpty()) {
-            throw new Refused("Select the lines to comment on.");
+            throw new Refused("Select the lines to " + (kind == AnnotationKind.COMMENT ? "comment on." : kind == AnnotationKind.AFFIRMATION
+                    ? "affirm." : "refute."));
+        }
+        if (lines.stream().anyMatch(SharedDocuments::unsaved)) {
+            throw new Refused("Some of the lines are an edit not yet saved. Save or discard it first: an annotation is of the lines as saved.");
+        }
+        long reviewed = reviewed(anchor);
+        long module = moduleOf(anchor);
+        PublicId annotation = PublicIds.newRandom();
+        try (StampedWriter writer = StampedWriter.open(kind.label().toLowerCase(java.util.Locale.ROOT) + " on " + DocumentScopes.name(anchor), State.ACTIVE,
+                EntityProxy.Concept.make(edit.getAuthorNidForChanges()),
+                EntityProxy.Concept.make(PrimitiveData.text(module), PrimitiveData.publicId(module)), KernelConcept.DEVELOPMENT_PATH)) {
+            writer.semantic(annotation, IkePattern.ANNOTATION_PATTERN.publicId(), anchor,
+                    StampedDocumentTerms.kind(kind), EntityProxy.make(reviewed),
+                    LongIds.list.of(lines.stream().mapToLong(Long::longValue).toArray()), said,
+                    StampedDocumentTerms.textRange(lines.size(), List.of()));
+            writer.commit();
+        }
+        LOG.info("{} on {} line(s) of {}, written in the knowledge base", kind.label(), lines.size(), DocumentScopes.name(anchor));
+        return annotation;
+    }
+
+    /**
+     * Withdraws annotations written in the knowledge base on a document kept only here: each gets an
+     * inactive version under the person, as a retraction commit retires what it withdraws, so it stays
+     * in the document's history as retracted, by whom and when (decision 8 of
+     * {@code plan-2026-11-28-documents-kept-only-here}).
+     *
+     * @param anchor      the document's anchor
+     * @param annotations the annotations in force to withdraw, each written in the knowledge base
+     * @param edit        the edit coordinate of the person
+     * @return how many were withdrawn
+     * @throws Refused why nothing was withdrawn
+     */
+    public static int retractHere(PublicId anchor, List<GitDocumentMaterializer.StoredAnnotation> annotations, EditCoordinate edit) {
+        if (!keptHereOnly(anchor)) {
+            throw new Refused("A retraction of this document is a commit in its repository.");
+        }
+        List<SemanticEntity<SemanticEntityVersion>> targets = new ArrayList<>();
+        for (GitDocumentMaterializer.StoredAnnotation annotation : annotations) {
+            if (annotation.retracted()) {
+                continue;
+            }
+            SemanticEntity<SemanticEntityVersion> written = inNoFile(anchor).filter(semantic -> semantic.versions().anySatisfy(
+                            version -> annotation.stamp() != null && version.stampNid() == annotation.stamp().nid()))
+                    .findFirst().orElseThrow(() -> new Refused("An annotation to withdraw is not one written in this knowledge base."));
+            targets.add(written);
+        }
+        if (targets.isEmpty()) {
+            throw new Refused("No annotation in force was named to withdraw.");
+        }
+        long module = moduleOf(anchor);
+        try (StampedWriter writer = StampedWriter.open("retraction on " + DocumentScopes.name(anchor), State.INACTIVE,
+                EntityProxy.Concept.make(edit.getAuthorNidForChanges()),
+                EntityProxy.Concept.make(PrimitiveData.text(module), PrimitiveData.publicId(module)), KernelConcept.DEVELOPMENT_PATH)) {
+            for (SemanticEntity<SemanticEntityVersion> target : targets) {
+                SemanticEntityVersion made = GitDocumentMaterializer.latest(target, false);
+                writer.semantic(target.publicId(), IkePattern.ANNOTATION_PATTERN.publicId(), anchor, made.fieldValues().toArray());
+            }
+            writer.commit();
+        }
+        LOG.info("Withdrew {} annotation(s) of {}, in the knowledge base", targets.size(), DocumentScopes.name(anchor));
+        return targets.size();
+    }
+
+    /**
+     * The version of the document an annotation is of: for one kept only here its latest saved
+     * version, else the latest version of its source, the commit its file was last read at.
+     */
+    private static long reviewed(PublicId anchor) {
+        if (keptHereOnly(anchor)) {
+            List<dev.ikm.tinkar.entity.StampEntity<?>> versions = DocumentEditor.versions(anchor);
+            if (!versions.isEmpty()) {
+                return versions.getFirst().nid();
+            }
         }
         long root = EntityService.get().nidForPublicId(anchor);
         List<SemanticEntity<SemanticEntityVersion>> sources = EntityService.get()
                 .semanticsForComponentOfPattern(root, IkePattern.GIT_SOURCE_PATTERN.nid()).toList();
         if (sources.isEmpty()) {
-            throw new Refused("The document has no source to anchor a comment to.");
+            throw new Refused("The document has no source to anchor an annotation to.");
         }
-        long reviewed = GitDocumentMaterializer.reviewedStampNid(EntityProxy.Semantic.make(sources.getFirst().publicId()), "");
-        long module = moduleOf(anchor);
-        PublicId comment = PublicIds.newRandom();
-        try (StampedWriter writer = StampedWriter.open("comment on " + DocumentScopes.name(anchor), State.ACTIVE,
-                EntityProxy.Concept.make(edit.getAuthorNidForChanges()),
-                EntityProxy.Concept.make(PrimitiveData.text(module), PrimitiveData.publicId(module)), KernelConcept.DEVELOPMENT_PATH)) {
-            writer.semantic(comment, IkePattern.ANNOTATION_PATTERN.publicId(), anchor,
-                    StampedDocumentTerms.kind(AnnotationKind.COMMENT), EntityProxy.make(reviewed),
-                    LongIds.list.of(lines.stream().mapToLong(Long::longValue).toArray()), text.strip(),
-                    StampedDocumentTerms.textRange(lines.size(), List.of()));
-            writer.commit();
-        }
-        return comment;
+        return GitDocumentMaterializer.reviewedStampNid(EntityProxy.Semantic.make(sources.getFirst().publicId()), "");
+    }
+
+    /** Whether a line has a version not yet saved: an edit pending, or a line the edit added. */
+    private static boolean unsaved(long line) {
+        return EntityHandle.get(line).entity().map(entity -> entity.versions().stream()
+                .anyMatch(version -> ((EntityVersion) version).time() == Long.MAX_VALUE)).orElse(true);
     }
 
     /**

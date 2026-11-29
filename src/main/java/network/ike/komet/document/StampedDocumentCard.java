@@ -3414,10 +3414,12 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
     }
 
     /**
-     * Comments on the selected lines of a document whose record is not a file on this computer: the
-     * comment is written in the knowledge base, under the document, and goes where the document goes.
+     * Annotates the selected lines of a document whose record is not a file on this computer: the
+     * annotation is written in the knowledge base, under the document, and goes where the document goes.
+     * A document kept only here takes a comment, an affirmation or a refutation; a shared one whose file
+     * is elsewhere, a comment (decision 8 of {@code plan-2026-11-28-documents-kept-only-here}).
      */
-    private void commentWithoutFile(DocumentAssembly.Located located) {
+    private void annotateWithoutFile(AnnotationKind kind, DocumentAssembly.Located located, String text) {
         DocumentAssembly.Member member = located.member();
         List<Long> lines = new ArrayList<>();
         for (int o = located.local().min(); o <= located.local().max(); o++) {
@@ -3425,17 +3427,78 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         }
         PublicId host = shown.anchor();
         PublicId anchor = member.document().anchor();
-        surface.composeAnnotation(AnnotationKind.COMMENT, "Your comment", false, false, text ->
-                CompletableFuture.supplyAsync(() -> SharedDocuments.comment(anchor, lines, text, editCoordinate()))
-                        .whenComplete((written, failure) -> Platform.runLater(() -> {
-                            if (failure != null) {
-                                Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
-                                statusLine.setText("Comment not written: " + cause.getMessage());
-                                return;
-                            }
-                            open(host, SharedDocuments.shared(anchor) ? "Comment written. Everyone who syncs this knowledge base gets it at the next sync."
-                                    : "Comment written.", null);
-                        })));
+        EditCoordinateRecord edit = editCoordinate();
+        CompletableFuture.supplyAsync(() -> SharedDocuments.annotate(anchor, kind, lines, text, edit))
+                .whenComplete((written, failure) -> Platform.runLater(() -> {
+                    if (failure != null) {
+                        Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
+                        statusLine.setText(displayName(kind) + " not written: " + cause.getMessage());
+                        return;
+                    }
+                    String done = switch (kind) {
+                        case AFFIRMATION -> "Affirmed, in the knowledge base.";
+                        case REFUTATION -> "Refutation written, in the knowledge base.";
+                        default -> "Comment written.";
+                    };
+                    open(host, SharedDocuments.shared(anchor) ? done + " Everyone who syncs this knowledge base gets it at the next sync." : done, null);
+                }));
+    }
+
+    /**
+     * Withdraws an annotation written in the knowledge base on a document kept only here: chosen when
+     * the selected lines have several, confirmed, then given an inactive version under the person, so it
+     * stays in the document's history as withdrawn. Annotations that came with the document's commits have
+     * no repository here to record a retraction in.
+     */
+    private void retractHere(PublicId anchor, List<GitDocumentMaterializer.StoredAnnotation> inForce) {
+        List<GitDocumentMaterializer.StoredAnnotation> here = inForce.stream().distinct()
+                .filter(annotation -> SharedDocuments.inNoFile(anchor, annotation)).toList();
+        if (here.isEmpty()) {
+            statusLine.setText("The annotations on these lines came with the document's commits, and with no repository here a retraction of them"
+                    + " has nowhere to go.");
+            return;
+        }
+        Map<String, GitDocumentMaterializer.StoredAnnotation> choices = new LinkedHashMap<>();
+        for (GitDocumentMaterializer.StoredAnnotation annotation : here) {
+            choices.putIfAbsent(ProvenancePopover.annotationText(annotation, view()), annotation);
+        }
+        String chosen = choices.keySet().iterator().next();
+        if (choices.size() > 1) {
+            ChoiceDialog<String> choose = new ChoiceDialog<>(chosen, choices.keySet());
+            choose.setTitle("Retract Annotation");
+            choose.setHeaderText("Which annotation of the selected lines do you withdraw?");
+            choose.getDialogPane().setId("stampedDocumentRetractHereChoice");
+            DocumentSharing.showWhole(choose);
+            choose.initOwner(window());
+            Optional<String> picked = choose.showAndWait();
+            if (picked.isEmpty()) {
+                return;
+            }
+            chosen = picked.get();
+        }
+        GitDocumentMaterializer.StoredAnnotation annotation = choices.get(chosen);
+        ButtonType withdraw = new ButtonType("Withdraw", javafx.scene.control.ButtonBar.ButtonData.OK_DONE);
+        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION, chosen + "\n\nIt stays in the document's history as withdrawn, by you, now.",
+                withdraw, ButtonType.CANCEL);
+        confirm.setTitle("Retract Annotation");
+        confirm.setHeaderText("Withdraw this " + displayName(annotation.kind()).toLowerCase(java.util.Locale.ROOT) + "?");
+        confirm.getDialogPane().setId("stampedDocumentRetractHereDialog");
+        DocumentSharing.showWhole(confirm);
+        confirm.initOwner(window());
+        if (confirm.showAndWait().filter(answer -> answer == withdraw).isEmpty()) {
+            return;
+        }
+        PublicId host = shown.anchor();
+        EditCoordinateRecord edit = editCoordinate();
+        CompletableFuture.supplyAsync(() -> SharedDocuments.retractHere(anchor, List.of(annotation), edit))
+                .whenComplete((withdrawn, failure) -> Platform.runLater(() -> {
+                    if (failure != null) {
+                        Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
+                        statusLine.setText("Not withdrawn: " + cause.getMessage());
+                        return;
+                    }
+                    open(host, "Withdrawn, in the knowledge base.", null);
+                }));
     }
 
     /**
@@ -3685,15 +3748,23 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         Optional<DocumentAssembly.Located> without = shown == null || surface.selection().isEmpty() ? Optional.empty()
                 : located().filter(where -> SharedDocuments.noFileHere(where.member().document().anchor()));
         if (without.isPresent()) {
-            if (kind != AnnotationKind.COMMENT) {
+            // a document kept only here is affirmed and refuted in the knowledge base too; one whose file is elsewhere, commented on
+            DocumentAssembly.Located where = without.get();
+            if (kind != AnnotationKind.COMMENT && !SharedDocuments.keptHereOnly(where.member().document().anchor())) {
                 statusLine.setText(displayName(kind) + " is a commit in the document's repository, which is not on this computer. You can comment on it.");
                 return;
             }
-            if (surface.view() != DocumentSurfaceView.View.READING) {
-                statusLine.setText("A comment on this document is written in the margin of the Reading view.");
+            if (kind == AnnotationKind.AFFIRMATION) {
+                annotateWithoutFile(kind, where, "");
                 return;
             }
-            commentWithoutFile(without.get());
+            if (surface.view() != DocumentSurfaceView.View.READING) {
+                statusLine.setText("A " + (kind == AnnotationKind.REFUTATION ? "refutation" : "comment")
+                        + " on this document is written in the margin of the Reading view.");
+                return;
+            }
+            String prompt = kind == AnnotationKind.REFUTATION ? "Why do you dispute these lines?" : "Your comment";
+            surface.composeAnnotation(kind, prompt, kind == AnnotationKind.REFUTATION, false, text -> annotateWithoutFile(kind, where, text));
             return;
         }
         // An annotation is a sentence beside a line, so it is written where it will live: in the margin, no dialog.
@@ -3813,6 +3884,10 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             return;
         }
         PublicId anchor = member.document().anchor();
+        if (SharedDocuments.keptHereOnly(anchor)) {
+            retractHere(anchor, inForce);
+            return;
+        }
         if (SharedDocuments.noFileHere(anchor)) {
             statusLine.setText(displayName(AnnotationKind.RETRACTION) + " is a commit in the document's repository, which is not on this computer.");
             return;

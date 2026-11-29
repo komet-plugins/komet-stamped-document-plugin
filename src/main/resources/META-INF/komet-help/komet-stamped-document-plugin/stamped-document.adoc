@@ -60,6 +60,10 @@ The Documents tray lists them under _In this knowledge base_, after the folders.
 Each has an identity of its own, which no folder or file name is part of, so it keeps it when it is exported and imported.
 
 You write one as you write any document, and _Save_ records each edit as a version, with your name and the time.
+You comment on its lines, and affirm or refute them, as on any document.
+With no repository to commit them in, these are written in the knowledge base, under the document, and are not signed.
+_Retract…_ withdraws one of them; it stays in the document's history as withdrawn, by you.
+Annotations that came with the commits of a document made local have no repository here to retract them in.
 The More menu's commands that act on a file, such as Show in Finder, Materialize and Rebuild from Git, are not offered for it.
 
 *Move to Trash*, in the More menu, the Documents tray and View › Storage, puts it in Komet's Trash, as a conversation goes there.
