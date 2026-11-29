@@ -26,10 +26,11 @@ Open file…:: Chooses an `.adoc` file and shows it, materializing it first if t
 New Document:: Asks for a title, then starts a document saved only in this knowledge base, with nothing in it yet but its title, and shows it. See _Documents saved only in this knowledge base_, below.
 Copy into This Knowledge Base:: Copies the shown document into this knowledge base as a document of its own, saved only there. Each line keeps the author and date it was written with. The document and its file stay as they are, and so do their comments. Commit, save or discard an edit first.
 Refresh:: Reads the list of documents and the shown document again.
-Export…:: Writes the document from the knowledge base back into a working tree at its recorded path, and compares it with HEAD.
+Export…:: Writes the document from the knowledge base back into a working tree at its recorded path, and compares it with HEAD. For a document saved only in this knowledge base, it writes a file that another knowledge base reads in; see _Documents saved only in this knowledge base_, below.
 Print to PDF…:: Typesets the document, with the documents it includes, through your installed Typst.
 Materialize:: Writes the commits that the knowledge base lacks, of the shown file and of every file it includes.
 Rebuild from Git:: Drops the document from the knowledge base and materializes it again. Only documents saved in a file can be rebuilt; see xref:kinds-of-data.adoc[Kinds of data].
+Move to Trash:: For a document saved only in this knowledge base: puts it in Komet's Trash. See _Documents saved only in this knowledge base_, below.
 Start Git History:: For a document read from a folder without git: makes the folder a git repository, with the file as its first commit, and reads the document in again from git. Save or discard an edit first.
 Remove Superseded Documents:: Deletes older copies of documents that were materialized again in the current form.
 Show history:: Lists the STAMPs of the selected lines, or of the whole document, in order.
@@ -60,6 +61,15 @@ Each has an identity of its own, which no folder or file name is part of, so it 
 
 You write one as you write any document, and _Save_ records each edit as a version, with your name and the time.
 The More menu's commands that act on a file, such as Show in Finder, Materialize and Rebuild from Git, are not offered for it.
+
+*Move to Trash*, in the More menu, the Documents tray and View › Storage, puts it in Komet's Trash, as a conversation goes there.
+It leaves the Documents tray and the document chooser, and _Put Back_ in the Trash lists it again.
+Emptying the Trash erases it for good, at once or when Komet quits, if the Trash is set to empty then.
+Save or discard an edit first.
+
+*More › Export…* writes it to a file, which another knowledge base reads in with *File › Import Dataset…*, with its identity, its versions and each line's author and date.
+Komet asks first: do not export anything about a real patient unless the file goes only where such data is allowed.
+Save or discard an edit first, since the file holds the document as last saved.
 
 A knowledge base kept only in memory loses everything written to it when Komet quits, so neither command works there.
 Komet says why, and suggests saving the document in a folder instead.

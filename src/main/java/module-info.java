@@ -76,6 +76,9 @@ module komet.stamped.document {
     // The documents the Storage window lists (IKE-Network/ike-issues#1313).
     provides dev.ikm.komet.layout.storage.KlStorageProvider
             with network.ike.komet.document.DocumentStorage;
+    // Documents saved only in this knowledge base that were moved to Komet's Trash (IKE-Network/ike-issues#1313).
+    provides dev.ikm.komet.layout.trash.KlTrashProvider
+            with network.ike.komet.document.DocumentTrashProvider;
     // The Documents tray of the sidebar.
     provides dev.ikm.komet.layout.tray.KlSidebarTrayProvider
             with network.ike.komet.document.DocumentNavigatorTrayProvider;

@@ -213,10 +213,30 @@ final class DocumentNavigatorTray implements KlSidebarTray {
         // The tray takes kview's look from the journal window it sits in: kview's sheet is in
         // kview's module, where a class of this plugin cannot find it.
         shown();
+        TRAYS.add(new java.lang.ref.WeakReference<>(this));
         // Once the journal around the tray is up, its cards can be made.
         PauseTransition settle = new PauseTransition(Duration.seconds(1));
         settle.setOnFinished(_ -> reopenUnsaved());
         settle.play();
+    }
+
+    /** Every tray made, so each can read the documents kept only here again when they change. */
+    private static final List<java.lang.ref.WeakReference<DocumentNavigatorTray>> TRAYS = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    static {
+        // the group follows the Trash: a document moved there leaves it, and one put back returns
+        DocumentTrash.onChange(() -> Platform.runLater(DocumentNavigatorTray::keptChangedEverywhere));
+    }
+
+    /** Has every tray read the documents kept only here again, as after an import. Call on the JavaFX thread. */
+    static void keptChangedEverywhere() {
+        TRAYS.removeIf(ref -> ref.get() == null);
+        TRAYS.forEach(ref -> {
+            DocumentNavigatorTray tray = ref.get();
+            if (tray != null) {
+                tray.readKept();
+            }
+        });
     }
 
     /** The documents a tray has reopened for their unsaved edits, so two journal windows do not both. */
@@ -856,16 +876,15 @@ final class DocumentNavigatorTray implements KlSidebarTray {
                     openKept(entry.kept.anchor(), entry.kept.title());
                 }
             });
-            javafx.scene.control.MenuItem deleteKept = new javafx.scene.control.MenuItem(DocumentSharing.Gesture.DELETE.title);
-            deleteKept.setId("stampedDocumentNavigatorDeleteKept");
-            deleteKept.setOnAction(e -> {
+            javafx.scene.control.MenuItem trashKept = new javafx.scene.control.MenuItem(DocumentSharing.MOVE_TO_TRASH);
+            trashKept.setId("stampedDocumentNavigatorMoveToTrash");
+            trashKept.setOnAction(e -> {
                 if (getTreeItem() instanceof KeptEntry entry) {
-                    DocumentSharing.perform(root, DocumentSharing.Gesture.DELETE, List.of(entry.kept.anchor()),
-                            view == null ? dev.ikm.tinkar.coordinate.Coordinates.Edit.Default() : view.editCoordinate().toEditCoordinateRecord(),
-                            done -> readKept());
+                    DocumentSharing.moveToTrash(root, List.of(entry.kept.anchor()),
+                            view == null ? dev.ikm.tinkar.coordinate.Coordinates.Edit.Default() : view.editCoordinate().toEditCoordinateRecord(), null);
                 }
             });
-            keptMenu.getItems().addAll(openKept, deleteKept);
+            keptMenu.getItems().addAll(openKept, trashKept);
             javafx.scene.control.MenuItem create = new javafx.scene.control.MenuItem("New Document");
             create.setId("stampedDocumentNavigatorNewDocumentInGroup");
             create.setOnAction(e -> newDocument());

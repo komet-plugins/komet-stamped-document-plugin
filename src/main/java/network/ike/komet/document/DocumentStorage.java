@@ -70,14 +70,16 @@ public final class DocumentStorage implements KlStorageProvider {
         Optional<Path> folder = DocumentFiles.rootOf(anchor);
         String home = System.getProperty("user.home");
         boolean keptHere = !superseded && SharedDocuments.keptHereOnly(anchor);
-        String from = keptHere ? "Saved only in this knowledge base, not in a separate file"
+        boolean trashed = keptHere && DocumentTrash.contains(anchor);
+        String from = trashed ? "In the Trash, which erases it when emptied"
+                : keptHere ? "Saved only in this knowledge base, not in a separate file"
                 : folder.map(Path::toString).map(in -> in.startsWith(home) ? "~" + in.substring(home.length()) : in)
                 .orElse("Its file is not on this computer");
         if (superseded) {
             from += " · an older copy";
         }
         // A document is listed in the Documents tray by its file, and shared or kept ones in the card's chooser.
-        boolean shown = !superseded && (folder.isPresent() || kind != DataKind.FILE);
+        boolean shown = !superseded && !trashed && (folder.isPresent() || kind != DataKind.FILE);
         List<KlStorageOffer> offers = new ArrayList<>();
         switch (kind) {
             case FILE -> {
@@ -93,9 +95,20 @@ public final class DocumentStorage implements KlStorageProvider {
                 offers.add(sharing(anchor, DocumentSharing.Gesture.DELETE, "storageDelete"));
             }
             case LOCAL -> {
+                if (trashed) {
+                    break;                                         // the Trash puts it back or erases it
+                }
+                String title = keptHere ? KeptHereDocuments.title(anchor) : path;
                 offers.add(new KlStorageOffer("storageExport", "Export…", "Write this document to a file that another knowledge base can import",
-                        (node, edit, done) -> StorageGestures.export(node, anchor, path, edit, done)));
-                offers.add(sharing(anchor, DocumentSharing.Gesture.DELETE, "storageDelete"));
+                        (node, edit, done) -> {
+                            if (!keptHere || DocumentSharing.confirmExport(node, title)) {
+                                StorageGestures.export(node, anchor, title, edit, done);
+                            } else {
+                                done.run();
+                            }
+                        }));
+                offers.add(keptHere ? trashing(List.of(anchor), "storageMoveToTrash", DocumentSharing.MOVE_TO_TRASH)
+                        : sharing(anchor, DocumentSharing.Gesture.DELETE, "storageDelete"));
             }
             case KNOWLEDGE -> { }
         }
@@ -115,6 +128,10 @@ public final class DocumentStorage implements KlStorageProvider {
      */
     public static KlStorageOffer offer(ConceptFacade action, List<PublicId> anchors) {
         String them = anchors.size() == 1 ? DocumentScopes.name(anchors.getFirst()) : anchors.size() + " documents";
+        // Delete document, for documents kept only here, moves them to the Trash (decision 7 of plan-2026-11-28-documents-kept-only-here)
+        if (EntityFacade.same(action, KometConcept.DELETE_DOCUMENT) && !anchors.isEmpty() && anchors.stream().allMatch(SharedDocuments::keptHereOnly)) {
+            return trashing(anchors, "assistantOfferTRASH", "Move " + them + " to the Trash");
+        }
         for (DocumentSharing.Gesture gesture : DocumentSharing.Gesture.values()) {
             if (EntityFacade.same(gesture.action, action)) {
                 for (PublicId anchor : anchors) {
@@ -122,7 +139,7 @@ public final class DocumentStorage implements KlStorageProvider {
                         throw new IllegalArgumentException(DocumentScopes.name(anchor) + switch (gesture) {
                             case SHARE -> " is not a document saved in a file here that is not shared already";
                             case MAKE_LOCAL -> " is not shared";
-                            case DELETE -> " is neither shared nor kept in this knowledge base alone";
+                            case DELETE -> " is neither shared nor kept in this knowledge base alone, or is with others that are not";
                         });
                     }
                 }
@@ -145,6 +162,12 @@ public final class DocumentStorage implements KlStorageProvider {
                 (node, edit, done) -> DocumentRemoval.perform(node, anchors, Calculators.View.Default(), edit, _ -> done.run()));
     }
 
+    /** Move to Trash, for documents kept only in this knowledge base. */
+    private static KlStorageOffer trashing(List<PublicId> anchors, String id, String label) {
+        return new KlStorageOffer(id, label, DocumentSharing.MOVE_TO_TRASH_TIP,
+                (node, edit, done) -> DocumentSharing.moveToTrash(node, anchors, edit, _ -> done.run()));
+    }
+
     private static KlStorageOffer sharing(PublicId anchor, DocumentSharing.Gesture gesture, String id) {
         return new KlStorageOffer(id, gesture == DocumentSharing.Gesture.DELETE ? "Delete…" : gesture.title, gesture.tooltip,
                 (node, edit, done) -> DocumentSharing.perform(node, gesture, List.of(anchor), edit, _ -> done.run()));
@@ -158,14 +181,25 @@ public final class DocumentStorage implements KlStorageProvider {
                 continue;
             }
             List<String> paths = new ArrayList<>();
+            List<PublicId> documents = new ArrayList<>();
             EntityService.get().forEachSemanticOfPattern(pattern.nid(), element -> {
                 if (element.referencedComponentNid() == pattern.nid()) {
-                    GitDocumentMaterializer.recordedPath(element.publicId()).ifPresent(paths::add);
+                    GitDocumentMaterializer.recordedPath(element.publicId()).ifPresent(path -> {
+                        paths.add(path);
+                        documents.add(element.publicId());
+                    });
                 }
             });
             if (!paths.isEmpty()) {
-                Platform.runLater(StampedDocumentCard::sharedDataChanged);
-                return Optional.of("the document " + paths.getFirst());
+                // a document read back in is not in the Trash, whatever this knowledge base's Trash held of an earlier copy
+                documents.stream().filter(DocumentTrash::contains).forEach(DocumentTrash::putBack);
+                Platform.runLater(() -> {
+                    StampedDocumentCard.sharedDataChanged();
+                    DocumentNavigatorTray.keptChangedEverywhere();
+                });
+                PublicId document = documents.getFirst();
+                return Optional.of(SharedDocuments.keptHereOnly(document) ? "the document " + KeptHereDocuments.title(document)
+                        : "the document " + paths.getFirst());
             }
         }
         return Optional.empty();

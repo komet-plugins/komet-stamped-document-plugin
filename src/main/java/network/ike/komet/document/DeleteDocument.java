@@ -28,9 +28,11 @@ import java.util.List;
 
 /**
  * The {@code Delete document} action: deletes shared documents for everyone who syncs the knowledge
- * base, or documents kept in this knowledge base alone, through {@link SharedDocuments#delete}. The
- * input is a {@link DocumentGroupInput}. A person performs it and the assistant offers it
- * (IKE-Network/ike-issues#1313; step 4 of {@code design-2026-11-22-knowledge-shared-local}).
+ * base, through {@link SharedDocuments#delete}, or moves documents kept in this knowledge base alone
+ * to the Trash, through {@link DocumentTrash#move}, so emptying the Trash erases them. The input is a
+ * {@link DocumentGroupInput}. A person performs it and the assistant offers it
+ * (IKE-Network/ike-issues#1313; step 4 of {@code design-2026-11-22-knowledge-shared-local}; decision 7
+ * of {@code plan-2026-11-28-documents-kept-only-here}).
  */
 public final class DeleteDocument implements KometAction {
 
@@ -53,6 +55,9 @@ public final class DeleteDocument implements KometAction {
 
     @Override
     public KometActionResult perform(KometActionInput input, ViewCalculator view, EditCoordinate edit) {
-        return DocumentSharing.run(input, concept(), anchors -> SharedDocuments.delete(anchors, DocumentSharing.name(edit)));
+        // documents kept only in this knowledge base go to the Trash, which gives them back (decision 7 of
+        // plan-2026-11-28-documents-kept-only-here); shared ones are deleted for everyone at once
+        return DocumentSharing.run(input, concept(), anchors -> anchors.stream().allMatch(SharedDocuments::keptHereOnly)
+                ? DocumentTrash.move(anchors) : SharedDocuments.delete(anchors, DocumentSharing.name(edit)));
     }
 }

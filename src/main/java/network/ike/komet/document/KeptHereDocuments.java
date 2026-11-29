@@ -154,14 +154,15 @@ public final class KeptHereDocuments {
     // ── what the knowledge base holds ─────────────────────────────────────────
 
     /**
-     * Every document kept only in this knowledge base, by title.
+     * Every document kept only in this knowledge base, by title, but those in the Trash.
      *
      * @return them, sorted by title
      */
     public static List<Kept> list() {
         List<Kept> kept = new ArrayList<>();
         GitDocumentMaterializer.storedDocumentsByPath().values().forEach(anchors -> anchors.stream()
-                .filter(SharedDocuments::keptHereOnly).forEach(anchor -> kept.add(new Kept(anchor, title(anchor)))));
+                .filter(anchor -> SharedDocuments.keptHereOnly(anchor) && !DocumentTrash.contains(anchor))
+                .forEach(anchor -> kept.add(new Kept(anchor, title(anchor)))));
         kept.sort(Comparator.comparing(Kept::title, String.CASE_INSENSITIVE_ORDER));
         return kept;
     }

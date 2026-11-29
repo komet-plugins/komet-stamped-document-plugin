@@ -94,7 +94,7 @@ public final class DocumentSharing {
         SHARE(KometConcept.SHARE_DOCUMENT, "Share…", "Share this document, and the documents it includes, with everyone who syncs this knowledge base. Its file stays its record", "documentShareDialog"),
         /** Makes shared documents local. */
         MAKE_LOCAL(KometConcept.MAKE_DOCUMENT_LOCAL, "Make Local…", "Keep this document here and take it away from everyone else who syncs this knowledge base", "documentMakeLocalDialog"),
-        /** Deletes shared documents for everyone, or documents kept only here. */
+        /** Deletes shared documents for everyone; a document kept only here goes to the Trash instead ({@link #moveToTrash}). */
         DELETE(KometConcept.DELETE_DOCUMENT, "Delete Document…", "Delete this document, for everyone who syncs this knowledge base when it is shared", "documentDeleteDialog");
 
         final ConceptFacade action;
@@ -114,9 +114,61 @@ public final class DocumentSharing {
             return switch (this) {
                 case SHARE -> SharedDocuments.kind(anchor) == dev.ikm.tinkar.entity.boundary.DataKind.FILE;
                 case MAKE_LOCAL -> SharedDocuments.shared(anchor);
-                case DELETE -> SharedDocuments.shared(anchor) || SharedDocuments.keptHereOnly(anchor);
+                case DELETE -> SharedDocuments.shared(anchor);
             };
         }
+    }
+
+    /** Move to Trash, in the words conversations have for it (decision 7 of {@code plan-2026-11-28-documents-kept-only-here}). */
+    static final String MOVE_TO_TRASH = "Move to Trash";
+
+    /** What Move to Trash does, for its tooltip. */
+    static final String MOVE_TO_TRASH_TIP = "Move this document to the Trash. Emptying the Trash erases it, and Put Back there lists it again";
+
+    /**
+     * Moves documents kept only in this knowledge base to the Trash, through the Delete document
+     * action, which does that for them, and reports how it went. It asks nothing: the Trash gives
+     * them back. Open cards and the Documents tray let the documents go when the Trash tells them.
+     *
+     * @param from    a node in the window the person asked from
+     * @param anchors the documents' anchors
+     * @param edit    the edit coordinate of the person
+     * @param after   told on the JavaFX thread whether it was done; may be {@code null}
+     */
+    static void moveToTrash(Node from, List<PublicId> anchors, EditCoordinate edit, Consumer<Boolean> after) {
+        CompletableFuture.supplyAsync(() -> KometActions.expect(Gesture.DELETE.action)
+                        .perform(DocumentGroupInput.of(Gesture.DELETE.action, anchors), Calculators.View.Default(), edit))
+                .whenComplete((result, failed) -> Platform.runLater(() -> {
+                    boolean done = failed == null && result.completed();
+                    report(from, MOVE_TO_TRASH, done, failed == null ? result.message() : message(failed));
+                    if (after != null) {
+                        after.accept(done);
+                    }
+                }));
+    }
+
+    /**
+     * Asks before a document kept only in this knowledge base is exported, as Share… does: the file
+     * goes wherever the person sends it (decision 12 of {@code plan-2026-11-28-documents-kept-only-here},
+     * settled by KEC on 2026-11-28). Call on the JavaFX thread.
+     *
+     * @param from  a node in the window the person asked from
+     * @param title the document's title
+     * @return whether to go on and choose the file
+     */
+    static boolean confirmExport(Node from, String title) {
+        ButtonType yes = new ButtonType("Export\u2026", ButtonBar.ButtonData.OK_DONE);
+        Alert ask = new Alert(Alert.AlertType.WARNING, "The file holds the whole document, with each line's author and date, and anyone who has"
+                + " the file can read it. Do not export anything about a real patient unless the file goes only where such data is allowed.",
+                yes, ButtonType.CANCEL);
+        if (from != null && from.getScene() != null) {
+            ask.initOwner(from.getScene().getWindow());
+        }
+        ask.setTitle("Export");
+        ask.setHeaderText("Export " + title + "?");
+        ask.getDialogPane().setId("documentExportDialog");
+        showWhole(ask);
+        return ask.showAndWait().filter(answer -> answer == yes).isPresent();
     }
 
     /**
@@ -232,7 +284,18 @@ public final class DocumentSharing {
         ask.setTitle(gesture.title.replace("…", ""));
         ask.setHeaderText(header);
         ask.getDialogPane().setId(gesture.dialog);
+        showWhole(ask);
         return ask.showAndWait().filter(answer -> answer == yes).isPresent();
+    }
+
+    /**
+     * Lets a dialog grow to its whole text: an alert sized to its first layout cuts a long sentence
+     * off with an ellipsis, and here the last words are the warning about real patients.
+     */
+    private static void showWhole(Alert ask) {
+        ask.getDialogPane().setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);
+        ask.getDialogPane().setPrefWidth(520);
+        ask.setResizable(true);
     }
 
     /**
@@ -240,8 +303,13 @@ public final class DocumentSharing {
      * line in Warnings and Errors. Call on the JavaFX thread.
      */
     static void report(Node from, Gesture gesture, boolean done, String message) {
-        LOG.info("{}: {}", gesture.title.replace("…", ""), message);
-        AlertStreams.getRoot().dispatch(AlertObject.makeOutcome(done, gesture.title.replace("…", ""), message));
+        report(from, gesture.title.replace("…", ""), done, message);
+    }
+
+    /** As {@link #report(Node, Gesture, boolean, String)}, under a title of its own. */
+    static void report(Node from, String title, boolean done, String message) {
+        LOG.info("{}: {}", title, message);
+        AlertStreams.getRoot().dispatch(AlertObject.makeOutcome(done, title, message));
         if (from != null && from.getScene() != null && from.getScene().getWindow() != null) {
             new Toast(from).show(done ? Toast.Status.SUCCESS : Toast.Status.FAILURE, message);
         }

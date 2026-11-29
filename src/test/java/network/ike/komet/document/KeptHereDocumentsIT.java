@@ -29,7 +29,15 @@ import dev.ikm.tinkar.entity.boundary.DataKind;
 import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
 import dev.ikm.tinkar.entity.boundary.ModuleKinds;
 import dev.ikm.tinkar.entity.load.LoadEntitiesFromProtobufFile;
+import dev.ikm.komet.actions.KometActionResult;
+import dev.ikm.komet.kview.storage.ExportToFile;
+import dev.ikm.komet.kview.storage.ImportFromFile;
+import dev.ikm.komet.layout.trash.KlTrash;
+import dev.ikm.komet.layout.trash.KlTrashItem;
+import dev.ikm.tinkar.coordinate.Calculators;
+import javafx.application.Platform;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -67,6 +75,15 @@ class KeptHereDocumentsIT {
     @BeforeAll
     void setupDatabase() {
         assertTrue(PB_STARTER_DATA.exists(), "Starter data must be present at " + PB_STARTER_DATA.getAbsolutePath());
+        try {
+            HeadlessFx.select();
+            Platform.startup(() -> { });                             // the cards and the tray follow the Trash on it
+        } catch (IllegalStateException alreadyStarted) {
+            // the toolkit outlives a test class
+        } catch (RuntimeException | Error noToolkit) {
+            Assumptions.abort("no JavaFX toolkit here: " + noToolkit.getMessage());
+        }
+        Platform.setImplicitExit(false);
         PrimitiveData.selectControllerByName("Load Memory-Only 64-bit Store");
         PrimitiveData.start();
         assertTrue(new LoadEntitiesFromProtobufFile(PB_STARTER_DATA).compute().getTotalCount() > 0);
@@ -185,6 +202,101 @@ class KeptHereDocumentsIT {
         assertThrows(KeptHereDocuments.Refused.class, () -> KeptHereDocuments.copy(source, edit));
         assertTrue(KeptHereDocuments.list().stream().noneMatch(kept -> kept.title().equals("Lost") || kept.title().equals("Kept")),
                 "nothing was written");
+    }
+
+    @Test
+    void aDocumentMovedToTheTrashIsHiddenThenPutBackOrErased() {
+        PublicId anchor = KeptHereDocuments.newDocument("Trashed case", edit, false).anchor();
+        SharedDocuments.Done moved = DocumentTrash.move(List.of(anchor));
+        assertEquals("Moved \u201cTrashed case\u201d to the Trash.", moved.report());
+        assertTrue(DocumentTrash.contains(anchor));
+        assertEquals(DataKind.LOCAL, SharedDocuments.kind(anchor), "kept in the knowledge base until the Trash is emptied");
+        assertTrue(KeptHereDocuments.list().stream().noneMatch(kept -> kept.anchor().equals(anchor)), "the tray leaves it out");
+        assertFalse(StampedDocumentCard.chooserDocuments().containsValue(anchor), "so does the card's chooser");
+
+        DocumentTrashProvider provider = new DocumentTrashProvider();
+        KlTrashItem item = trashed(provider, "Trashed case");
+        assertEquals(DocumentTrashProvider.KIND, item.kind());
+        provider.putBack(List.of(item));
+        assertFalse(DocumentTrash.contains(anchor));
+        assertTrue(KeptHereDocuments.list().stream().anyMatch(kept -> kept.anchor().equals(anchor)), "Put Back lists it again");
+        assertTrue(StampedDocumentCard.chooserDocuments().containsValue(anchor));
+
+        // Delete document, the action a person performs and the assistant offers, moves it to the Trash too
+        KometActionResult deleted = new DeleteDocument().perform(DeleteDocument.input(List.of(anchor)), Calculators.View.Default(), edit);
+        assertTrue(deleted.completed(), String.valueOf(deleted));
+        assertTrue(DocumentTrash.contains(anchor));
+        KlTrash.Deleted erased = provider.delete(List.of(trashed(provider, "Trashed case")));
+        assertEquals(1, erased.deleted(), erased.problems().toString());
+        assertEquals(DataKind.KNOWLEDGE, SharedDocuments.kind(anchor), "emptying the Trash erases it");
+        assertFalse(DocumentTrash.contains(anchor));
+        assertTrue(provider.items().stream().noneMatch(i -> i.name().equals("Trashed case")));
+    }
+
+    @Test
+    void onlyDocumentsKeptHereWithNoEditPendingGoToTheTrash() throws Exception {
+        Path dir = repository("not-trashed");
+        Files.writeString(dir.resolve("filed.adoc"), "= Filed\n\nA line.\n");
+        commit(dir, "Write it", "Ada Lovelace", "ada@example.test");
+        PublicId filed = GitDocumentMaterializer.materialize(dir, dir.resolve("filed.adoc")).anchor();
+        PublicId kept = KeptHereDocuments.newDocument("Kept with a file", edit, false).anchor();
+        SharedDocuments.Refused mixed = assertThrows(SharedDocuments.Refused.class, () -> DocumentTrash.move(List.of(kept, filed)));
+        assertTrue(mixed.getMessage().contains("Only those go to the Trash"), mixed.getMessage());
+        assertFalse(DocumentTrash.contains(kept), "all or nothing");
+
+        long rootBlock = GitDocumentMaterializer.load(kept, true).orElseThrow().root().nid();
+        DocumentEditor.addBlock(kept, rootBlock, Block.Kind.PARAGRAPH, "Not saved yet.", edit);
+        SharedDocuments.Refused pending = assertThrows(SharedDocuments.Refused.class, () -> DocumentTrash.move(List.of(kept)));
+        assertTrue(pending.getMessage().contains("pending"), pending.getMessage());
+        assertTrue(DocumentEditor.cancel(kept));
+        SharedDocuments.delete(List.of(kept), "Ada");
+    }
+
+    @Test
+    void anEditedDocumentExportedAndImportedKeepsItsIdentityVersionsAndAuthors() {
+        PublicId anchor = KeptHereDocuments.newDocument("Exported case", edit, false).anchor();
+        long rootBlock = GitDocumentMaterializer.load(anchor, true).orElseThrow().root().nid();
+        DocumentEditor.addBlock(anchor, rootBlock, Block.Kind.PARAGRAPH, "Written before the export.", edit);
+        assertEquals(DocumentFiles.Outcome.SAVED_HERE, DocumentFiles.saveHere(anchor).outcome());
+        List<GitDocumentMaterializer.StoredLine> before = GitDocumentMaterializer.load(anchor).orElseThrow().lines();
+        List<PublicId> lineIds = before.stream().map(line -> PrimitiveData.publicId(line.nid())).toList();
+        int versions = DocumentEditor.versions(anchor).size();
+        UUID identity = PrimitiveData.publicId(before.getFirst().latest().moduleNid()).asUuidArray()[0];
+
+        Path file = root.resolve("exported-case.komet-export.zip");
+        KometActionResult exported = new ExportToFile().perform(ExportToFile.input(anchor, file), Calculators.View.Default(), edit);
+        assertTrue(exported.completed(), String.valueOf(exported));
+        DocumentTrash.move(List.of(anchor));
+        DocumentTrash.Emptied emptied = DocumentTrash.delete(List.of(anchor));
+        assertEquals(1, emptied.deleted(), emptied.problems().toString());
+        assertEquals(DataKind.KNOWLEDGE, SharedDocuments.kind(anchor), "erased here, as in a colleague's knowledge base before the import");
+
+        KometActionResult imported = new ImportFromFile().perform(ImportFromFile.input(file, false), Calculators.View.Default(), edit);
+        assertTrue(imported.completed(), String.valueOf(imported));
+        assertTrue(imported.message().contains("Exported case"), imported.message());
+        assertTrue(SharedDocuments.keptHereOnly(anchor), "the same document, kept only here");
+        List<GitDocumentMaterializer.StoredLine> after = GitDocumentMaterializer.load(anchor).orElseThrow().lines();
+        assertEquals(before.stream().map(GitDocumentMaterializer.StoredLine::text).toList(), after.stream().map(GitDocumentMaterializer.StoredLine::text).toList());
+        for (int i = 0; i < before.size(); i++) {
+            assertEquals(lineIds.get(i), PrimitiveData.publicId(after.get(i).nid()), "the line's identity: its public id, the nid being the store's own");
+            assertEquals(before.get(i).latest().authorNid(), after.get(i).latest().authorNid(), "the author of " + after.get(i).text());
+            assertEquals(before.get(i).latest().time(), after.get(i).latest().time(), "the date of " + after.get(i).text());
+        }
+        assertEquals(versions, DocumentEditor.versions(anchor).size(), "each version");
+        assertEquals(identity, PrimitiveData.publicId(after.getFirst().latest().moduleNid()).asUuidArray()[0], "its identity");
+        assertEquals("Exported case", KeptHereDocuments.title(anchor));
+
+        // read in again over a copy that was in the Trash: the copy read in is not in the Trash
+        DocumentTrash.move(List.of(anchor));
+        KometActionResult replaced = new ImportFromFile().perform(ImportFromFile.input(file, true), Calculators.View.Default(), edit);
+        assertTrue(replaced.completed(), String.valueOf(replaced));
+        assertFalse(DocumentTrash.contains(anchor));
+        assertTrue(KeptHereDocuments.list().stream().anyMatch(kept -> kept.anchor().equals(anchor)));
+        SharedDocuments.delete(List.of(anchor), "Ada");
+    }
+
+    private static KlTrashItem trashed(DocumentTrashProvider provider, String name) {
+        return provider.items().stream().filter(item -> item.name().equals(name)).findFirst().orElseThrow();
     }
 
     private static List<String> texts(PublicId anchor) {

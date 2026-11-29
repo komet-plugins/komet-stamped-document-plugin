@@ -787,6 +787,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                 item("New Document", "stampedDocumentNewDocument", "Start a document saved only in this knowledge base, not in a separate file, and show it here", this::newDocument),
                 copyItem,
                 item("Refresh", "stampedDocumentRefresh", "Re-read the documents the store holds, and the one shown", this::refresh),
+                keptExportItem,
                 fileItem(item("Export…", "stampedDocumentExport", "Write the document from the store back into a repository's working tree at its recorded path, and compare it with HEAD", this::chooseExportTarget)),
                 item("Print to PDF…", "stampedDocumentPrintPdf", "Save the document, with the documents it includes, as a PDF where you choose, compiled by your installed typst, and open it", this::chooseAndPrint),
                 new SeparatorMenuItem(),
@@ -796,6 +797,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                 sharingItem(DocumentSharing.Gesture.SHARE, "stampedDocumentShare"),
                 sharingItem(DocumentSharing.Gesture.MAKE_LOCAL, "stampedDocumentMakeLocal"),
                 sharingItem(DocumentSharing.Gesture.DELETE, "stampedDocumentDelete"),
+                trashItem,
                 fileItem(item(DocumentRemoval.TITLE, "stampedDocumentRemove", "Remove this document, with its annotations, from the knowledge base. Its file stays where it is, and opening the file reads it back in", this::removeFromKnowledgeBase)),
                 item("Remove Superseded Documents", "stampedDocumentRemoveSuperseded", "Delete the prose-element documents that vertex documents of the same working tree and path replace", this::removeSuperseded),
                 new SeparatorMenuItem(),
@@ -809,6 +811,8 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             boolean keptHere = shown != null && SharedDocuments.keptHereOnly(shown.anchor());
             fileItems.forEach(item -> item.setVisible(!keptHere));
             copyItem.setVisible(shown != null && !keptHere);
+            trashItem.setVisible(keptHere);
+            keptExportItem.setVisible(keptHere);
         });
         attributesMenu.setId("stampedDocumentAttributes");
         overflow.getItems().addAll(new SeparatorMenuItem(), attributesMenu);
@@ -1555,7 +1559,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
     private void refresh(boolean fromFile) {
         String wanted = documents.getValue() != null ? documents.getValue() : preferences().get(PREF_DOCUMENT, "");
         String lastFile = preferences().get(PREF_FILE, "");
-        CompletableFuture.supplyAsync(GitDocumentMaterializer::storedDocuments).whenComplete((found, failure) -> Platform.runLater(() -> {
+        CompletableFuture.supplyAsync(StampedDocumentCard::chooserDocuments).whenComplete((found, failure) -> Platform.runLater(() -> {
             if (failure != null) {
                 statusLine.setText("Could not list the store's documents: " + failure.getMessage());
                 LOG.warn("Listing stored documents failed", failure);
@@ -1635,7 +1639,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             syncPreferences();
             return;
         }
-        CompletableFuture.supplyAsync(GitDocumentMaterializer::storedDocuments).whenComplete((found, failure) -> Platform.runLater(() -> {
+        CompletableFuture.supplyAsync(StampedDocumentCard::chooserDocuments).whenComplete((found, failure) -> Platform.runLater(() -> {
             if (failure != null) {
                 LOG.warn("Listing stored documents failed", failure);
                 return;
@@ -3198,7 +3202,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         syncPreferences();
         String report = (repositoryReport == null ? "" : repositoryReport + " ") + materialized.report();
         repositoryReport = null;
-        CompletableFuture.supplyAsync(GitDocumentMaterializer::storedDocuments).whenComplete((found, listFailure) -> Platform.runLater(() -> {
+        CompletableFuture.supplyAsync(StampedDocumentCard::chooserDocuments).whenComplete((found, listFailure) -> Platform.runLater(() -> {
             if (listFailure != null) {
                 statusLine.setText(report);
                 return;
@@ -3289,6 +3293,43 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
     private final MenuItem copyItem = item("Copy into This Knowledge Base", "stampedDocumentCopyIntoKnowledgeBase",
             "Copy this document into the knowledge base as a document of its own, saved only there, with each line's author and date."
                     + " The file stays as it is", this::copyIntoKnowledgeBase);
+
+    /** Move to Trash, offered for a document saved only in this knowledge base, where Delete Document… is for a shared one. */
+    private final MenuItem trashItem = item(DocumentSharing.MOVE_TO_TRASH, "stampedDocumentMoveToTrash", DocumentSharing.MOVE_TO_TRASH_TIP,
+            this::moveToTrash);
+
+    /** Export… of a document saved only in this knowledge base: to a file another knowledge base imports. */
+    private final MenuItem keptExportItem = item("Export\u2026", "stampedDocumentExportKeptHere",
+            "Write this document to a file that another knowledge base can import, with File \u203a Import Dataset\u2026", this::exportKeptHere);
+
+    /** Moves the shown document, saved only in this knowledge base, to the Trash. */
+    private void moveToTrash() {
+        if (shown == null) {
+            statusLine.setText("Choose a document first.");
+            return;
+        }
+        DocumentSharing.moveToTrash(fxObject(), List.of(shown.anchor()), editCoordinate(), done -> { });
+    }
+
+    /**
+     * Exports the shown document, saved only in this knowledge base, after saying what the file
+     * holds and asking about data on real patients (decision 12 of {@code plan-2026-11-28-documents-kept-only-here}).
+     */
+    private void exportKeptHere() {
+        if (shown == null) {
+            statusLine.setText("Choose a document first.");
+            return;
+        }
+        PublicId anchor = shown.anchor();
+        if (DocumentEditor.pending(anchor).isPresent()) {
+            statusLine.setText("Save or discard the edit first: the file holds the document as last saved.");
+            return;
+        }
+        String title = DocumentScopes.name(anchor);
+        if (DocumentSharing.confirmExport(fxObject(), title)) {
+            dev.ikm.komet.kview.storage.StorageGestures.export(fxObject(), anchor, title, editCoordinate(), () -> { });
+        }
+    }
 
     private MenuItem fileItem(MenuItem item) {
         fileItems.add(item);
@@ -3434,8 +3475,75 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         }
     }
 
+    static {
+        // what the Trash holds changes from any card, the tray, Storage, the assistant's offer or the Trash itself
+        DocumentTrash.onChange(() -> Platform.runLater(StampedDocumentCard::trashChanged));
+    }
+
+    /**
+     * Has every open card let go of the documents now in the Trash, and list again one put back.
+     * Call on the JavaFX thread.
+     */
+    static void trashChanged() {
+        java.util.Set<PublicId> trashed = new java.util.HashSet<>();
+        DocumentTrash.entries().forEach(entry -> trashed.add(entry.anchor()));
+        for (WeakReference<StampedDocumentCard> ref : OPEN) {
+            StampedDocumentCard card = ref.get();
+            if (card == null) {
+                continue;
+            }
+            try {
+                card.forget(trashed, true);
+                card.relist();
+            } catch (RuntimeException e) {
+                LOG.error("A card could not follow the Trash", e);
+            }
+        }
+    }
+
+    /** Lists the documents again in the chooser, keeping the one chosen and opening nothing. */
+    private void relist() {
+        CompletableFuture.supplyAsync(StampedDocumentCard::chooserDocuments).whenComplete((found, failure) -> Platform.runLater(() -> {
+            if (failure != null) {
+                LOG.warn("Listing stored documents failed", failure);
+                return;
+            }
+            String chosen = documents.getValue();
+            listingShown = true;
+            try {
+                anchors = found;
+                documents.getItems().setAll(found.keySet());
+                if (chosen != null && found.containsKey(chosen)) {
+                    documents.getSelectionModel().select(chosen);
+                }
+            } finally {
+                listingShown = false;
+            }
+        }));
+    }
+
+    /**
+     * The documents the chooser lists: those the store holds, but those in the Trash. Reads the store,
+     * so it is called off the FX thread.
+     *
+     * @return name to anchor
+     */
+    static Map<String, PublicId> chooserDocuments() {
+        Map<String, PublicId> found = GitDocumentMaterializer.storedDocuments();
+        found.values().removeIf(DocumentTrash::contains);
+        return found;
+    }
+
     /** Drops removed documents from the chooser, and empties the card when it showed one of them. */
     private void forget(java.util.Set<PublicId> removed) {
+        forget(removed, false);
+    }
+
+    /**
+     * As {@link #forget(java.util.Set)}, for documents removed from the knowledge base or, when
+     * {@code trashed}, moved to the Trash, where Put Back lists them again.
+     */
+    private void forget(java.util.Set<PublicId> removed, boolean trashed) {
         List<String> gone = anchors.entrySet().stream()
                 .filter(entry -> removed.stream().anyMatch(anchor -> PublicId.equals(anchor, entry.getValue())))
                 .map(Map.Entry::getKey).toList();
@@ -3458,13 +3566,14 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         if (showing) {
             // The card shows no document, as it does when the store holds none: the surface is emptied and
             // nothing of the removed document is read again, nor recorded against its anchor.
-            String path = shownPath != null ? shownPath : DocumentScopes.name(shown.anchor());
+            String path = trashed ? DocumentScopes.name(shown.anchor()) : shownPath != null ? shownPath : DocumentScopes.name(shown.anchor());
             PublicId removedAnchor = shown.anchor();
             shown = null;
             if (surface != null) {
                 surface.show(DocumentAssembly.single(StoredDocument.nothing(removedAnchor), ""));
             }
-            statusLine.setText(path + " was removed from the knowledge base. Its file stays where it is: Open file… reads it back in.");
+            statusLine.setText(trashed ? path + " is in the Trash. Put Back there lists it again."
+                    : path + " was removed from the knowledge base. Its file stays where it is: Open file… reads it back in.");
             if (repositoryPanel != null) {
                 repositoryPanel.refresh();                         // its line says who gets the document, and no one does now
             }
