@@ -1,0 +1,224 @@
+/*
+ * Copyright © 2026 Knowledge Graphlet / IKE Network
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package network.ike.komet.document;
+
+import design.knowledge.stamp.adoc.dialect.Block;
+import design.knowledge.stamp.adoc.identity.GitIdentityAdapter;
+import design.knowledge.stamp.adoc.identity.Uuid5;
+import dev.ikm.tinkar.common.id.PublicId;
+import dev.ikm.tinkar.common.id.PublicIds;
+import dev.ikm.tinkar.common.service.PrimitiveData;
+import dev.ikm.tinkar.coordinate.Coordinates;
+import dev.ikm.tinkar.coordinate.edit.EditCoordinateRecord;
+import dev.ikm.tinkar.entity.EntityService;
+import dev.ikm.tinkar.entity.StampEntity;
+import dev.ikm.tinkar.entity.boundary.DataKind;
+import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
+import dev.ikm.tinkar.entity.boundary.ModuleKinds;
+import dev.ikm.tinkar.entity.load.LoadEntitiesFromProtobufFile;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Starting a document kept only in the knowledge base: New Document, Copy into This Knowledge Base,
+ * the identity each gets, and the refusal in a knowledge base kept only in memory
+ * (IKE-Network/ike-issues#1313; decisions 3, 4 and 11 of {@code plan-2026-11-28-documents-kept-only-here},
+ * settled by KEC on 2026-11-28).
+ */
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class KeptHereDocumentsIT {
+
+    private static final File PB_STARTER_DATA = new File("target/data/ike-starter-set-reasoned-pb.zip");
+
+    @TempDir
+    Path root;
+
+    private EditCoordinateRecord edit;
+
+    @BeforeAll
+    void setupDatabase() {
+        assertTrue(PB_STARTER_DATA.exists(), "Starter data must be present at " + PB_STARTER_DATA.getAbsolutePath());
+        PrimitiveData.selectControllerByName("Load Memory-Only 64-bit Store");
+        PrimitiveData.start();
+        assertTrue(new LoadEntitiesFromProtobufFile(PB_STARTER_DATA).compute().getTotalCount() > 0);
+        edit = Coordinates.Edit.Default();
+    }
+
+    @AfterAll
+    void teardownDatabase() {
+        ModuleKinds.clear();
+        EntityBoundaries.clear();
+        PrimitiveData.stop();
+    }
+
+    @Test
+    void aNewDocumentHasItsTitleAloneAndAnIdentityOfItsOwn() {
+        long before = System.currentTimeMillis();
+        KeptHereDocuments.Made made = KeptHereDocuments.newDocument("  Case for the   teaching conference ", edit, false);
+        PublicId anchor = made.anchor();
+        assertEquals("Case for the teaching conference", made.title(), "on one line");
+        assertEquals("Case for the teaching conference is saved only in this knowledge base, not in a separate file.", made.report());
+        assertEquals(List.of("= Case for the teaching conference"), texts(anchor), "nothing in it yet but its title");
+        assertTrue(SharedDocuments.keptHereOnly(anchor));
+        assertEquals(DataKind.LOCAL, SharedDocuments.kind(anchor));
+        assertFalse(SharedDocuments.readOnly(anchor), "edited here");
+        assertTrue(DocumentFiles.rootOf(anchor).isEmpty(), "no file anywhere");
+        assertEquals("case-for-the-teaching-conference.adoc", GitDocumentMaterializer.recordedPath(anchor).orElseThrow());
+        assertEquals("Case for the teaching conference", KeptHereDocuments.title(anchor));
+        assertEquals("Case for the teaching conference", DocumentScopes.name(anchor), "messages name it by its title, having no file");
+
+        GitDocumentMaterializer.StoredLine title = GitDocumentMaterializer.load(anchor).orElseThrow().lines().getFirst();
+        assertEquals(edit.getAuthorNidForChanges(), title.latest().authorNid(), "the person's");
+        assertTrue(title.latest().time() >= before);
+        long module = title.latest().moduleNid();
+        assertEquals(DataKind.LOCAL, ModuleKinds.resolve(module).kind(), "its own module, a kind of Local module");
+        assertEquals(DataKind.LOCAL, EntityBoundaries.kindOf(module), "written under itself, so it goes with the document");
+        assertEquals("Case for the teaching conference", PrimitiveData.text(module), "named by the title");
+        UUID identity = PrimitiveData.publicId(module).asUuidArray()[0];
+        assertEquals(PublicIds.of(Uuid5.of(GitIdentityAdapter.NAMESPACE, "vertex:document:" + identity + ":document")), anchor,
+                "its identity is its module's, with no folder or path in it");
+
+        KeptHereDocuments.Made again = KeptHereDocuments.newDocument("Case for the teaching conference", edit, false);
+        assertNotEquals(anchor, again.anchor(), "a second document of one title is a document of its own");
+        assertTrue(GitDocumentMaterializer.load(again.anchor()).orElseThrow().lines().getFirst().nid() != title.nid(),
+                "with lines of its own");
+        List<PublicId> listed = KeptHereDocuments.list().stream().map(KeptHereDocuments.Kept::anchor).toList();
+        assertTrue(listed.contains(anchor) && listed.contains(again.anchor()), "the tray lists both: " + listed);
+        assertThrows(KeptHereDocuments.Refused.class, () -> KeptHereDocuments.newDocument("  ", edit, false), "a title is asked for");
+
+        // written as any document is: a first paragraph after the title, by Insert's action on the root, then Save
+        long rootBlock = GitDocumentMaterializer.load(anchor, true).orElseThrow().root().nid();
+        assertEquals(EntityService.get().nidForPublicId(anchor), rootBlock, "the root stands for the header");
+        dev.ikm.komet.actions.KometActionResult inserted = new AddDocumentBlock().perform(
+                AddDocumentBlock.input(rootBlock, Block.Kind.PARAGRAPH, "A first paragraph."), dev.ikm.tinkar.coordinate.Calculators.View.Default(), edit);
+        assertTrue(inserted.completed(), String.valueOf(inserted));
+        assertEquals(DocumentFiles.Outcome.SAVED_HERE, DocumentFiles.saveHere(anchor).outcome());
+        assertEquals(List.of("= Case for the teaching conference", "", "A first paragraph."), texts(anchor));
+        List<StampEntity<?>> versions = DocumentEditor.versions(anchor);
+        assertEquals(2, versions.size(), "made, then saved");
+
+        SharedDocuments.delete(List.of(anchor, again.anchor()), "Ada");
+        assertEquals(DataKind.KNOWLEDGE, SharedDocuments.kind(anchor), "gone");
+    }
+
+    @Test
+    void aCopyKeepsEachLinesAuthorAndDateAndLeavesItsDocumentAsItIs() throws Exception {
+        Path dir = repository("copied");
+        Path file = dir.resolve("topics").resolve("note.adoc");
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "= Note\n\nAda's line.\n");
+        commit(dir, "Write it", "Ada Lovelace", "ada@example.test");
+        Files.writeString(file, "= Note\n\nAda's line.\n\nGrace's line.\n");
+        commit(dir, "Add a line", "Grace Hopper", "grace@example.test");
+        PublicId source = GitDocumentMaterializer.materialize(dir, file).anchor();
+        List<GitDocumentMaterializer.StoredLine> original = GitDocumentMaterializer.load(source).orElseThrow().lines();
+
+        KeptHereDocuments.Made made = KeptHereDocuments.copy(source, edit, false);
+        PublicId copy = made.anchor();
+        assertNotEquals(source, copy);
+        assertEquals("Note", made.title());
+        assertTrue(SharedDocuments.keptHereOnly(copy));
+        assertEquals(DataKind.FILE, SharedDocuments.kind(source), "the document of the file stays as it is");
+        assertEquals(original.stream().map(GitDocumentMaterializer.StoredLine::text).toList(), texts(copy));
+        assertEquals("note.adoc", GitDocumentMaterializer.recordedPath(copy).orElseThrow(), "the file's name, where a move starts");
+        List<GitDocumentMaterializer.StoredLine> copied = GitDocumentMaterializer.load(copy).orElseThrow().lines();
+        List<Long> authors = new ArrayList<>();
+        for (int i = 0; i < original.size(); i++) {
+            assertNotEquals(original.get(i).nid(), copied.get(i).nid(), "new identities");
+            assertEquals(original.get(i).latest().authorNid(), copied.get(i).latest().authorNid(), "the author of " + copied.get(i).text());
+            assertEquals(original.get(i).latest().time(), copied.get(i).latest().time(), "the date of " + copied.get(i).text());
+            assertEquals(DataKind.LOCAL, EntityBoundaries.kindOf(copied.get(i).nid()), copied.get(i).text());
+            authors.add(copied.get(i).latest().authorNid());
+        }
+        assertEquals(2, authors.stream().distinct().count(), "Ada's and Grace's");
+        assertTrue(DocumentEditor.versions(copy).size() >= 3, "each writer's lines, and the copy itself");
+
+        assertThrows(KeptHereDocuments.Refused.class, () -> KeptHereDocuments.copy(copy, edit, false), "kept here already");
+        DocumentEditor.editBlock(source, paragraph(source, "Ada's line."), "An edit.\n", edit);
+        KeptHereDocuments.Refused pending = assertThrows(KeptHereDocuments.Refused.class, () -> KeptHereDocuments.copy(source, edit, false));
+        assertTrue(pending.getMessage().contains("pending"), pending.getMessage());
+        DocumentEditor.cancel(source);
+
+        SharedDocuments.delete(List.of(copy), "Ada");
+    }
+
+    @Test
+    void bothAreRefusedInAKnowledgeBaseKeptOnlyInMemory() throws Exception {
+        assertTrue(PrimitiveData.get().memoryOnly(), "the test's store is held in memory");
+        assertEquals(KeptHereDocuments.MEMORY_ONLY, KeptHereDocuments.refusedHere().orElseThrow());
+        KeptHereDocuments.Refused made = assertThrows(KeptHereDocuments.Refused.class, () -> KeptHereDocuments.newDocument("Lost", edit));
+        assertEquals("This knowledge base is kept only in memory, so the document would be lost when Komet quits. Save it in a folder instead.",
+                made.getMessage());
+        Path dir = repository("refused");
+        Files.writeString(dir.resolve("kept.adoc"), "= Kept\n\nA line.\n");
+        commit(dir, "Write it", "Ada Lovelace", "ada@example.test");
+        PublicId source = GitDocumentMaterializer.materialize(dir, dir.resolve("kept.adoc")).anchor();
+        assertThrows(KeptHereDocuments.Refused.class, () -> KeptHereDocuments.copy(source, edit));
+        assertTrue(KeptHereDocuments.list().stream().noneMatch(kept -> kept.title().equals("Lost") || kept.title().equals("Kept")),
+                "nothing was written");
+    }
+
+    private static List<String> texts(PublicId anchor) {
+        return GitDocumentMaterializer.load(anchor).orElseThrow().lines().stream().map(GitDocumentMaterializer.StoredLine::text).toList();
+    }
+
+    private static long paragraph(PublicId anchor, String firstLine) {
+        GitDocumentMaterializer.StoredDocument document = GitDocumentMaterializer.load(anchor, true).orElseThrow();
+        long line = document.lines().stream().filter(l -> l.text().equals(firstLine)).findFirst().orElseThrow().nid();
+        return document.blocks().values().stream()
+                .filter(b -> b.kind() == Block.Kind.PARAGRAPH && !b.members().isEmpty() && b.members().getFirst() == line)
+                .findFirst().orElseThrow().nid();
+    }
+
+    private Path repository(String name) throws Exception {
+        Path dir = Files.createDirectories(root.resolve(name));
+        git(dir, "init", "-q", "-b", "main");
+        git(dir, "config", "commit.gpgsign", "false");
+        return dir;
+    }
+
+    private static void commit(Path dir, String message, String name, String email) throws Exception {
+        git(dir, "add", "--all", ".");
+        git(dir, "-c", "user.name=" + name, "-c", "user.email=" + email, "commit", "-q", "-m", message);
+        Thread.sleep(1100);                                                    // git keeps seconds
+    }
+
+    private static void git(Path dir, String... args) throws Exception {
+        List<String> command = new ArrayList<>(List.of("git"));
+        command.addAll(List.of(args));
+        Process process = new ProcessBuilder(command).directory(dir.toFile()).redirectErrorStream(true).start();
+        String out = new String(process.getInputStream().readAllBytes()).strip();
+        if (process.waitFor() != 0) {
+            throw new IllegalStateException("git " + String.join(" ", args) + " failed: " + out);
+        }
+    }
+}

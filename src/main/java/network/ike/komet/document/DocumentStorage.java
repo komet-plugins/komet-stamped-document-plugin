@@ -69,7 +69,9 @@ public final class DocumentStorage implements KlStorageProvider {
         DataKind kind = SharedDocuments.kind(anchor);
         Optional<Path> folder = DocumentFiles.rootOf(anchor);
         String home = System.getProperty("user.home");
-        String from = folder.map(Path::toString).map(in -> in.startsWith(home) ? "~" + in.substring(home.length()) : in)
+        boolean keptHere = !superseded && SharedDocuments.keptHereOnly(anchor);
+        String from = keptHere ? "Saved only in this knowledge base, not in a separate file"
+                : folder.map(Path::toString).map(in -> in.startsWith(home) ? "~" + in.substring(home.length()) : in)
                 .orElse("Its file is not on this computer");
         if (superseded) {
             from += " · an older copy";
@@ -97,7 +99,9 @@ public final class DocumentStorage implements KlStorageProvider {
             }
             case KNOWLEDGE -> { }
         }
-        return new KlStoredGroup(this, PrimitiveData.publicId(DocumentScopes.rootNid(anchor)), kind, path, from, shown, offers);
+        // a document kept only here is named by its title, its path being only where a move to a file would start
+        return new KlStoredGroup(this, PrimitiveData.publicId(DocumentScopes.rootNid(anchor)), kind,
+                keptHere ? KeptHereDocuments.title(anchor) : path, from, shown, offers);
     }
 
     /**

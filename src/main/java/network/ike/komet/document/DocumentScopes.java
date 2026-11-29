@@ -219,9 +219,15 @@ public final class DocumentScopes {
         }
     }
 
-    /** A document in words for a message: its recorded path, or its id when the store records none. */
+    /**
+     * A document in words for a message: its title when it is kept only in this knowledge base, which
+     * has no file to be named by, else its recorded path, or its id when the store records none.
+     */
     static String name(PublicId anchor) {
         try {
+            if (SharedDocuments.keptHereOnly(anchor)) {
+                return KeptHereDocuments.title(anchor);
+            }
             return GitDocumentMaterializer.recordedPath(anchor).orElse(anchor.idString());
         } catch (RuntimeException unread) {
             return anchor.idString();

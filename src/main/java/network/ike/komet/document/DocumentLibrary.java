@@ -233,7 +233,18 @@ public final class DocumentLibrary {
      * @throws IOException if the file cannot be read
      */
     public static String preview(Path file) throws IOException {
-        String source = withoutBlockSource(Files.readString(file).lines().toList());
+        return preview(Files.readString(file).lines().toList());
+    }
+
+    /**
+     * The opening of a document's text as Markdown, as {@link #preview(Path)} gives a file's: for a
+     * document kept only in the knowledge base, which has no file.
+     *
+     * @param lines the document's text
+     * @return its opening
+     */
+    static String preview(List<String> lines) {
+        String source = withoutBlockSource(lines);
         source = CONCEPT_REFERENCE.matcher(source).replaceAll("$1");
         source = NAMED_CITATION.matcher(source).replaceAll("$1");
         String text = AsciiDocMarkdown.markdown(BARE_CITATION.matcher(source).replaceAll(""));

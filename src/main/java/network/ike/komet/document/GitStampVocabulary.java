@@ -88,16 +88,35 @@ public final class GitStampVocabulary {
      * @param module the module concept, named by {@link DocumentModules#component}
      */
     private static void seedOwnModule(ConceptFacade module) {
-        ModuleKinds.writeModule(module, KernelConcept.FILE_MODULE, () -> {
+        seedOwnModule(module, KernelConcept.FILE_MODULE);
+    }
+
+    /**
+     * Writes the module of a document kept only in this knowledge base under itself, a kind of
+     * Local module (decisions 3 and 4 of {@code plan-2026-11-28-documents-kept-only-here}, settled
+     * by KEC on 2026-11-28): there is no file to be its record, so the knowledge base holds its
+     * only copy. The module's public id is the document's identity.
+     *
+     * @param module the module concept, its description the document's title
+     */
+    static synchronized void seedKeptHereModule(ConceptFacade module) {
+        if (entityAbsent(module)) {
+            seedOwnModule(module, KernelConcept.LOCAL_MODULE);
+        }
+    }
+
+    private static void seedOwnModule(ConceptFacade module, ConceptFacade parent) {
+        ModuleKinds.writeModule(module, parent, () -> {
             try (StampedWriter writer = StampedWriter.open("git-stamp-vocabulary-module", State.ACTIVE, System.currentTimeMillis(),
                     KernelConcept.USER, module, KernelConcept.DEVELOPMENT_PATH)) {
                 writer.concept(module.publicId());
                 writer.fullyQualifiedName(module.publicId(), module.description());
-                stateParent(writer, module, KernelConcept.FILE_MODULE);
+                stateParent(writer, module, parent);
                 writer.commit();
             }
         });
-        LOG.info("Seeded the document module '{}' ({}) under itself", module.description(), module.publicId().asUuidArray()[0]);
+        LOG.info("Seeded the document module '{}' ({}) under itself, a kind of {}", module.description(),
+                module.publicId().asUuidArray()[0], parent.description());
     }
 
     /**

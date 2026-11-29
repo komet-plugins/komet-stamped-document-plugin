@@ -175,7 +175,7 @@ final class RepositoryPanel extends TitledPane {
     }
 
     private void showTitle() {
-        String shown = summary + host.sharing().map(who -> " \u00b7 " + who).orElse("");
+        String shown = summary + host.sharing().filter(who -> who.equals("shared")).map(who -> " \u00b7 " + who).orElse("");
         setText(isExpanded() ? "Repository" : "Repository \u2014 " + shown);
         setTooltip(isExpanded() ? null : new Tooltip(shown));
     }
@@ -214,7 +214,10 @@ final class RepositoryPanel extends TitledPane {
         for (Button b : new Button[] {addRemote, fetch, pull, switchBranch, push, commit}) {
             b.setDisable(true);
         }
-        summary = "not specified" + host.documentPath().map(path -> " \u00b7 " + path).orElse("")
+        // a document kept only here has no repository and no file: the path it records names neither
+        boolean keptHere = host.sharing().filter(who -> !who.equals("shared")).isPresent();
+        summary = (keptHere ? "none \u00b7 saved only in this knowledge base"
+                : "not specified" + host.documentPath().map(path -> " \u00b7 " + path).orElse(""))
                 + (host.pendingEdit() ? " \u00b7 edit pending" : "");
         showTitle();
     }

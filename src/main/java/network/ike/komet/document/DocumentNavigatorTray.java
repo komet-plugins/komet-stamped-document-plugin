@@ -97,6 +97,8 @@ final class DocumentNavigatorTray implements KlSidebarTray {
     private final Label status = new Label();
     private final Button open = button("Open in Journal", "stampedDocumentNavigatorOpen", "Show the document on a card in this journal");
     private final Button finder = button("Show in Finder", "stampedDocumentNavigatorFinder", "Show the file or folder in the Finder");
+    private final Button newDocument = button("New Document", "stampedDocumentNavigatorNewDocument",
+            "Start a document saved only in this knowledge base, not in a separate file");
     private final VBox emptyState = new VBox();
     private final ComboBox<String> branch = new ComboBox<>();
     private final Button newBranch = button("New…", "stampedDocumentNavigatorNewBranch", "Start a new branch from HEAD; no file changes");
@@ -113,6 +115,10 @@ final class DocumentNavigatorTray implements KlSidebarTray {
     private int reading;
     /** Advanced at each reading of the branches; an older one is dropped. */
     private int readingBranches;
+    /** Advanced at each reading of the documents kept only here; an older one is dropped. */
+    private int readingKept;
+    /** The document kept only here to select once the group is read again, or null. */
+    private PublicId selectKept;
 
     @Override
     public void view(dev.ikm.komet.framework.view.ObservableView view) {
@@ -128,7 +134,11 @@ final class DocumentNavigatorTray implements KlSidebarTray {
 
         Label title = new Label("Documents");
         title.getStyleClass().add("title-label");
-        HBox titleRow = new HBox(title);
+        Region titleSpacer = new Region();
+        HBox.setHgrow(titleSpacer, Priority.ALWAYS);
+        newDocument.setOnAction(e -> newDocument());
+        HBox titleRow = new HBox(6, title, titleSpacer, newDocument);
+        titleRow.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
         titleRow.getStyleClass().add("title-row");
         Label subtitle = new Label("IKE documents in " + DocumentLibrary.shownRoot());
         subtitle.getStyleClass().add("subtitle-label");
@@ -156,7 +166,7 @@ final class DocumentNavigatorTray implements KlSidebarTray {
         tree.setId("stampedDocumentNavigatorTree");
         tree.setShowRoot(false);
         tree.setCellFactory(view -> new EntryCell());
-        tree.getSelectionModel().selectedItemProperty().addListener((obs, was, is) -> select(is == null ? null : is.getValue()));
+        tree.getSelectionModel().selectedItemProperty().addListener((obs, was, is) -> selectItem(is));
         tree.setOnKeyPressed(e -> {
             if (e.getCode() == KeyCode.ENTER) {
                 openSelected();
@@ -241,13 +251,196 @@ final class DocumentNavigatorTray implements KlSidebarTray {
             read.add(new Entry(DocumentLibrary.root()));
         }
         elsewhere.stream().filter(Files::isDirectory).forEach(folder -> read.add(new Entry(folder)));
+        Optional<PublicId> keptSelected = selectedKept();
         tops.getChildren().setAll(read);
         read.stream().findFirst().ifPresent(top -> top.setExpanded(true));
-        emptyState.setVisible(read.isEmpty());
-        emptyState.setManaged(read.isEmpty());
+        showEmptyState();
         kept.filter(Files::exists).ifPresent(this::reveal);
         selected().ifPresent(this::select);                    // what the detail says may have changed too
         readBranches();
+        keptSelected.ifPresent(anchor -> selectKept = anchor);
+        readKept();
+    }
+
+    private void showEmptyState() {
+        boolean empty = tops.getChildren().isEmpty();
+        emptyState.setVisible(empty);
+        emptyState.setManaged(empty);
+    }
+
+    // ── documents kept only in this knowledge base ───────────────────────────
+
+    /** The group's name in the tree, in the words KEC settled on 2026-11-28. */
+    static final String KEPT_GROUP = "In this knowledge base";
+
+    /** What a document kept only here is, for its tooltip and the detail. */
+    private static final String KEPT_HERE = "Saved only in this knowledge base, not in a separate file.";
+
+    /**
+     * Reads the documents kept only in this knowledge base off the FX thread, and shows them as the
+     * group In this knowledge base, after the folders, since they have no file to be listed by
+     * (decision 3 of {@code plan-2026-11-28-documents-kept-only-here}, settled by KEC on 2026-11-28).
+     */
+    private void readKept() {
+        int asked = ++readingKept;
+        CompletableFuture.supplyAsync(KeptHereDocuments::list).whenComplete((kept, failure) -> Platform.runLater(() -> {
+            if (asked != readingKept) {
+                return;
+            }
+            Optional<PublicId> wanted = Optional.ofNullable(selectKept).or(this::selectedKept);
+            selectKept = null;
+            tops.getChildren().removeIf(top -> top instanceof KeptGroup);
+            if (failure != null) {
+                LOG.warn("Listing the documents kept only in this knowledge base failed", failure);
+            } else if (!kept.isEmpty()) {
+                KeptGroup group = new KeptGroup();
+                kept.forEach(document -> group.getChildren().add(new KeptEntry(document)));
+                group.setExpanded(true);
+                tops.getChildren().add(group);
+                wanted.flatMap(anchor -> group.getChildren().stream()
+                                .filter(entry -> PublicId.equals(((KeptEntry) entry).kept.anchor(), anchor)).findFirst())
+                        .ifPresent(entry -> {
+                            tree.getSelectionModel().select(entry);
+                            tree.scrollTo(Math.max(0, tree.getRow(entry) - 2));
+                        });
+            }
+            showEmptyState();
+        }));
+    }
+
+    /** @return the document kept only here that is selected, if one is */
+    private Optional<PublicId> selectedKept() {
+        return tree.getSelectionModel().getSelectedItem() instanceof KeptEntry entry ? Optional.of(entry.kept.anchor()) : Optional.empty();
+    }
+
+    /** Asks for a title, then makes a document kept only in this knowledge base and opens it on a card. */
+    private void newDocument() {
+        Optional<String> refused = KeptHereDocuments.refusedHere();
+        if (refused.isPresent()) {
+            status.setText(refused.get());
+            return;
+        }
+        NewDocumentDialog.ask(root.getScene() == null ? null : root.getScene().getWindow()).ifPresent(title -> {
+            status.setText("Writing " + title + " in the knowledge base …");
+            dev.ikm.tinkar.coordinate.edit.EditCoordinate edit = view == null ? dev.ikm.tinkar.coordinate.Coordinates.Edit.Default()
+                    : view.editCoordinate().toEditCoordinateRecord();
+            CompletableFuture.supplyAsync(() -> KeptHereDocuments.newDocument(title, edit))
+                    .whenComplete((made, failure) -> Platform.runLater(() -> {
+                        if (failure != null) {
+                            status.setText(message(failure));
+                            return;
+                        }
+                        status.setText(made.report());
+                        selectKept = made.anchor();
+                        readKept();
+                        openKept(made.anchor(), made.title());
+                    }));
+        });
+    }
+
+    /** Shows the card already showing a document kept only here, or opens one in this journal. */
+    private void openKept(PublicId anchor, String title) {
+        StampedDocumentCard showing = StampedDocumentCard.showingDocument(anchor);
+        if (showing != null) {
+            RevealWindowEvent.reveal(showing.fxObject());
+            flashStatus(title + " is already open: shown on its card.");
+            return;
+        }
+        EvtBusFactory.getDefaultEvtBus().publish(journalTopic, new MakeCardWindowEvent(this, MakeCardWindowEvent.CREATE_NEW,
+                StampedDocumentCard.Factory.class.getName(), null, ReadingMeasure.documentWindow(MarkdownRichText.DEFAULT_BASE),
+                Math.min(root.getHeight(), OPENED_HEIGHT),
+                card -> Platform.runLater(() -> {
+                    ((StampedDocumentCard) card).openReading(anchor);
+                    RevealWindowEvent.reveal(card.fxObject());
+                })));
+    }
+
+    /** Reads what the detail says of a document kept only here off the FX thread: its title, what it is, and its opening. */
+    private void selectKept(KeptHereDocuments.Kept kept) {
+        int asked = ++reading;
+        open.setDisable(false);
+        finder.setDisable(true);
+        CompletableFuture.supplyAsync(() -> "**" + kept.title() + "**\n\n" + KEPT_HERE + "\n\n---\n\n"
+                + DocumentLibrary.preview(GitDocumentExporter.export(kept.anchor(), false).map(GitDocumentExporter.Exported::lines).orElse(List.of())))
+                .whenComplete((text, failure) -> Platform.runLater(() -> {
+                    if (asked != reading) {
+                        return;
+                    }
+                    detail.showText(failure != null ? "Could not read " + kept.title() + ": " + message(failure) : text);
+                }));
+    }
+
+    /** What the tree's selection shows: a folder or file, the group, or a document kept only here. */
+    private void selectItem(TreeItem<Path> item) {
+        if (item instanceof KeptEntry entry) {
+            selectKept(entry.kept);
+        } else if (item instanceof KeptGroup) {
+            ++reading;
+            open.setDisable(true);
+            finder.setDisable(true);
+            detail.showText("**" + KEPT_GROUP + "**\n\nDocuments saved only in this knowledge base, not in separate files. "
+                    + "New Document starts one, and Copy into This Knowledge Base, in a document's More menu, copies a document into one.");
+        } else {
+            select(item == null ? null : item.getValue());
+        }
+    }
+
+    /**
+     * Has the tray of the journal a card is in read the documents kept only here again, as after
+     * the card made one, and select that one.
+     *
+     * @param from   a node of the card
+     * @param anchor the document to select, or null
+     */
+    static void keptChanged(Node from, PublicId anchor) {
+        of(from).ifPresent(tray -> {
+            tray.selectKept = anchor;
+            tray.readKept();
+        });
+    }
+
+    /**
+     * Brings the Documents tray of the journal a card is in out, and selects a document kept only here.
+     *
+     * @param from   a node of the card
+     * @param anchor the document
+     * @return whether the journal has the tray
+     */
+    static boolean revealKept(Node from, PublicId anchor) {
+        return of(from).map(tray -> {
+            tray.bringOut(from);
+            keptChanged(from, anchor);
+            return tray;
+        }).isPresent();
+    }
+
+    /** The group In this knowledge base: its value names no file. */
+    private static final class KeptGroup extends TreeItem<Path> {
+
+        KeptGroup() {
+            super(Path.of(KEPT_GROUP));
+        }
+
+        @Override
+        public boolean isLeaf() {
+            return false;
+        }
+    }
+
+    /** A document kept only in this knowledge base: its value names no file, the document is its anchor. */
+    private static final class KeptEntry extends TreeItem<Path> {
+
+        private final KeptHereDocuments.Kept kept;
+
+        KeptEntry(KeptHereDocuments.Kept kept) {
+            super(Path.of(KEPT_GROUP, kept.anchor().asUuidArray()[0].toString()));
+            this.kept = kept;
+        }
+
+        @Override
+        public boolean isLeaf() {
+            return true;
+        }
     }
 
     /** @return the repository of the selection, or the library's when nothing is selected */
@@ -381,8 +574,10 @@ final class DocumentNavigatorTray implements KlSidebarTray {
         }));
     }
 
+    /** @return the folder or file selected; a document kept only here has none */
     private Optional<Path> selected() {
-        return Optional.ofNullable(tree.getSelectionModel().getSelectedItem()).map(TreeItem::getValue);
+        return Optional.ofNullable(tree.getSelectionModel().getSelectedItem())
+                .filter(item -> !(item instanceof KeptGroup) && !(item instanceof KeptEntry)).map(TreeItem::getValue);
     }
 
     private void createLibrary() {
@@ -447,6 +642,10 @@ final class DocumentNavigatorTray implements KlSidebarTray {
     }
 
     private void openSelected() {
+        if (tree.getSelectionModel().getSelectedItem() instanceof KeptEntry entry) {
+            openKept(entry.kept.anchor(), entry.kept.title());
+            return;
+        }
         selected().filter(DocumentLibrary::isDocument).ifPresent(this::open);
     }
 
@@ -549,7 +748,7 @@ final class DocumentNavigatorTray implements KlSidebarTray {
      * @param from a node of the card
      */
     static void readAgain(Node from) {
-        of(from).ifPresent(tray -> tray.selected().ifPresent(tray::select));
+        of(from).ifPresent(tray -> tray.selectItem(tray.tree.getSelectionModel().getSelectedItem()));
     }
 
     private void bringOut(Node from) {
@@ -637,12 +836,40 @@ final class DocumentNavigatorTray implements KlSidebarTray {
         /** The row's menu: removing what the knowledge base holds of the folder or file. */
         private final javafx.scene.control.ContextMenu menu = new javafx.scene.control.ContextMenu();
 
+        /** The menu of a document kept only here. */
+        private final javafx.scene.control.ContextMenu keptMenu = new javafx.scene.control.ContextMenu();
+        /** The menu of the group In this knowledge base. */
+        private final javafx.scene.control.ContextMenu groupMenu = new javafx.scene.control.ContextMenu();
+
         EntryCell() {
             setOnMouseClicked(e -> {
-                if (e.getClickCount() == 2 && !isEmpty() && DocumentLibrary.isDocument(getItem())) {
+                if (e.getClickCount() == 2 && !isEmpty() && getTreeItem() instanceof KeptEntry entry) {
+                    openKept(entry.kept.anchor(), entry.kept.title());
+                } else if (e.getClickCount() == 2 && !isEmpty() && !(getTreeItem() instanceof KeptGroup) && DocumentLibrary.isDocument(getItem())) {
                     open(getItem());
                 }
             });
+            javafx.scene.control.MenuItem openKept = new javafx.scene.control.MenuItem("Open in Journal");
+            openKept.setId("stampedDocumentNavigatorOpenKept");
+            openKept.setOnAction(e -> {
+                if (getTreeItem() instanceof KeptEntry entry) {
+                    openKept(entry.kept.anchor(), entry.kept.title());
+                }
+            });
+            javafx.scene.control.MenuItem deleteKept = new javafx.scene.control.MenuItem(DocumentSharing.Gesture.DELETE.title);
+            deleteKept.setId("stampedDocumentNavigatorDeleteKept");
+            deleteKept.setOnAction(e -> {
+                if (getTreeItem() instanceof KeptEntry entry) {
+                    DocumentSharing.perform(root, DocumentSharing.Gesture.DELETE, List.of(entry.kept.anchor()),
+                            view == null ? dev.ikm.tinkar.coordinate.Coordinates.Edit.Default() : view.editCoordinate().toEditCoordinateRecord(),
+                            done -> readKept());
+                }
+            });
+            keptMenu.getItems().addAll(openKept, deleteKept);
+            javafx.scene.control.MenuItem create = new javafx.scene.control.MenuItem("New Document");
+            create.setId("stampedDocumentNavigatorNewDocumentInGroup");
+            create.setOnAction(e -> newDocument());
+            groupMenu.getItems().add(create);
             javafx.scene.control.MenuItem remove = new javafx.scene.control.MenuItem(DocumentRemoval.TITLE);
             remove.setId("stampedDocumentNavigatorRemove");
             remove.setOnAction(e -> {
@@ -674,6 +901,20 @@ final class DocumentNavigatorTray implements KlSidebarTray {
                 setText(null);
                 setGraphic(null);
                 setTooltip(null);
+                return;
+            }
+            if (getTreeItem() instanceof KeptGroup) {
+                setText(KEPT_GROUP);
+                setGraphic(Icons.of("mdi2d-database-outline"));
+                setTooltip(new Tooltip("Documents saved only in this knowledge base, not in separate files"));
+                setContextMenu(groupMenu);
+                return;
+            }
+            if (getTreeItem() instanceof KeptEntry entry) {
+                setText(entry.kept.title());
+                setGraphic(Icons.of("mdi2f-file-document-outline"));
+                setTooltip(new Tooltip(KEPT_HERE));
+                setContextMenu(keptMenu);
                 return;
             }
             boolean top = getTreeItem() != null && getTreeItem().getParent() == tops;

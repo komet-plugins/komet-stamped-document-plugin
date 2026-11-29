@@ -296,7 +296,8 @@ public final class DocumentEditor {
         Block parsedParent = parentOf(parsed.root(), added);
         int parentIndex = newBlocks.indexOf(parsedParent);
         GitDocumentMaterializer.StoredBlock parent = stored.get(parentIndex <= index ? parentIndex : parentIndex - 1);
-        long follows = childOfContaining(document, parent, after);
+        // After a block that is the new block's parent, as a document of its header alone is: the new block follows its last line.
+        long follows = after == parent.nid() ? leaf.lines().getLast() : childOfContaining(document, parent, after);
 
         Transaction transaction = pending(anchor).orElseGet(() -> {
             Transaction made = Transaction.make("Edit document " + anchor.idString());

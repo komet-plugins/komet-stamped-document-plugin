@@ -499,6 +499,130 @@ public final class VertexMaterializer {
         return new GitDocumentMaterializer.Result(rootVertex.publicId(), name, 1, written, 0, blocks, references, revision);
     }
 
+    // ── a document made in this knowledge base ────────────────────────────────
+
+    /**
+     * Who wrote a line of a document made in this knowledge base, and when.
+     *
+     * @param authorNid the author's nid
+     * @param time      the time, in epoch milliseconds
+     */
+    record Provenance(long authorNid, long time) { }
+
+    /**
+     * The identity key of a document made in this knowledge base: its identity alone, with no folder
+     * or path in it, so nothing about where a file is kept can change it (decision 4 of
+     * {@code plan-2026-11-28-documents-kept-only-here}, settled by KEC on 2026-11-28).
+     *
+     * @param identity the document's identity, the public id of its own module
+     * @return the key its pattern, root vertex, blocks and source are named by
+     */
+    static String keptHereKey(java.util.UUID identity) {
+        return "document:" + identity;
+    }
+
+    /**
+     * Writes a document kept only in this knowledge base, made here: by New Document from a title,
+     * or by Copy into This Knowledge Base from the lines of another document (decisions 3 and 4 of
+     * {@code plan-2026-11-28-documents-kept-only-here}, settled by KEC on 2026-11-28). It is written
+     * as a file's first version is, under a module of its own whose public id is the document's
+     * identity, a kind of Local module, since there is no file to be its record. Its lines, blocks
+     * and sentences are named by a revision made from the identity and the text, which never names
+     * a git commit, so two documents of one text are two documents.
+     *
+     * <p>Each line is written under its own author and time where {@code lines} gives one, as a copy
+     * keeps each line's; the document's structure, its sentences and its source, and any line given
+     * none, are written under {@code author} at {@code time}.
+     *
+     * @param identity the document's identity, new
+     * @param title    its title, the name of its module and its pattern
+     * @param path     the path it records, the file name a later move to a file starts from
+     * @param text     its text
+     * @param lines    who wrote each line and when, by its 0-based index, or null for the document's own
+     * @param author   who made the document
+     * @param time     when, in epoch milliseconds
+     * @return what was written; its anchor is the document's root vertex
+     * @throws IllegalStateException when the store holds a document of that identity already
+     */
+    static GitDocumentMaterializer.Result writeHere(java.util.UUID identity, String title, String path, List<String> text,
+                                                   java.util.function.IntFunction<Provenance> lines, ConceptFacade author, long time) {
+        requirePresent(TERMS);
+        String key = keptHereKey(identity);
+        List<String> named = new ArrayList<>(text.size() + 1);
+        named.add(identity.toString());
+        named.addAll(text);
+        String revision = revisionOf(named);
+        PublicId patternId = PublicIds.of(Uuid5.of(GitIdentityAdapter.NAMESPACE, "vertex-pattern:" + key));
+        Semantic rootVertex = semantic("vertex:" + key + ":document");
+        Semantic source = semantic("vertex-source:" + key);
+        if (!GitStampVocabulary.entityAbsent(EntityProxy.Pattern.make(patternId))) {
+            throw new IllegalStateException("The knowledge base holds a document of the identity " + identity + " already");
+        }
+        List<LineId> manifest = new ArrayList<>(text.size());
+        Map<LineId, String> byLine = new HashMap<>();
+        Map<String, Integer> index = new HashMap<>();
+        for (int i = 0; i < text.size(); i++) {
+            LineId id = new LineId(revision, path, i + 1);
+            manifest.add(id);
+            byLine.put(id, text.get(i));
+            index.put(lineKey(manifest, i + 1), i);
+        }
+        ConceptFacade module = EntityProxy.Concept.make(title, identity);
+        GitStampVocabulary.seedKeptHereModule(module);
+        Map<String, Written> now = snapshot(key, patternId, rootVertex, manifest, byLine,
+                segmentsAvailable() ? firstSegments(text, revision, path) : null);
+        // The lines first, each under who wrote it, so nothing written refers to what is not yet there.
+        Map<Provenance, List<Written>> byWriter = new LinkedHashMap<>();
+        List<Written> own = new ArrayList<>();
+        int written = 0;
+        int blocks = 0;
+        int references = 0;
+        for (Map.Entry<String, Written> entry : now.entrySet()) {
+            Written vertex = entry.getValue();
+            Integer line = vertex.kind() == Kind.LINE ? index.get(entry.getKey()) : null;   // a line vertex is keyed by its line's identity
+            Provenance by = line == null ? null : lines.apply(line);
+            switch (vertex.kind()) {
+                case LINE -> written++;
+                case BLOCK, ROOT -> blocks++;
+                case REFERENCE -> references++;
+                case SENTENCE, INLINE -> { }
+            }
+            if (by == null) {
+                own.add(vertex);
+            } else {
+                byWriter.computeIfAbsent(by, b -> new ArrayList<>()).add(vertex);
+            }
+        }
+        try (StampedWriter writer = StampedWriter.open("kept-here-pattern " + path, State.ACTIVE, time, author, module,
+                KernelConcept.DEVELOPMENT_PATH)) {
+            writer.pattern(patternId, IkeConcept.DOCUMENT_VERTEX, IkeConcept.DOCUMENT_STRUCTURE,
+                    StampedWriter.field(IkeConcept.DOCUMENT_VERTEX_VALUE, IkeConcept.DOCUMENT_STRUCTURE, KernelConcept.VERTEX_FIELD));
+            writer.fullyQualifiedName(patternId, title);
+            writer.commit();
+        }
+        // Every vertex but the root hangs from the root, which is written last with the structure: registered now, under its pattern.
+        EntityService.get().nidForSemantic(patternId, rootVertex.publicId());
+        for (Map.Entry<Provenance, List<Written>> group : byWriter.entrySet()) {
+            try (StampedWriter writer = StampedWriter.open("kept-here-lines " + path, State.ACTIVE, group.getKey().time(),
+                    EntityProxy.Concept.make(group.getKey().authorNid()), module, KernelConcept.DEVELOPMENT_PATH)) {
+                for (Written vertex : group.getValue()) {
+                    writer.semantic(vertex.proxy().publicId(), patternId, vertex.referenced(), vertex.value());
+                }
+                writer.commit();
+            }
+        }
+        try (StampedWriter writer = StampedWriter.open("kept-here " + path, State.ACTIVE, time, author, module, KernelConcept.DEVELOPMENT_PATH)) {
+            for (Written vertex : own) {
+                writer.semantic(vertex.proxy().publicId(), patternId, vertex.referenced(), vertex.value());
+            }
+            writer.semantic(source.publicId(), IkePattern.GIT_SOURCE_PATTERN.publicId(), rootVertex.publicId(), path, revision);
+            writer.commit();
+        }
+        LOG.info("Wrote '{}' as a document kept only in this knowledge base, identity {}: {} line(s), {} block(s), {} line writer(s)",
+                title, identity, written, blocks, byWriter.size());
+        return new GitDocumentMaterializer.Result(rootVertex.publicId(), title, 1, written, 0, blocks, references, revision);
+    }
+
     /** The revision a file's text is read under: {@link #TEXT_REVISION} and the start of a SHA-256 digest of the text. */
     static String revisionOf(List<String> lines) {
         try {

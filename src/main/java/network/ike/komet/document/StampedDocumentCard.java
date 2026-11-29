@@ -482,6 +482,20 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
     }
 
     /**
+     * @param anchor a document's anchor
+     * @return the card on screen showing that document, or null
+     */
+    public static StampedDocumentCard showingDocument(PublicId anchor) {
+        for (WeakReference<StampedDocumentCard> ref : OPEN) {
+            StampedDocumentCard card = ref.get();
+            if (card != null && card.onScreen() && card.shown != null && PublicId.equals(card.shown.anchor(), anchor)) {
+                return card;
+            }
+        }
+        return null;
+    }
+
+    /**
      * @param root a working tree
      * @return the live cards on that working tree
      */
@@ -505,6 +519,12 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
 
     /** Selects the shown document's file in the journal's Documents tray, or in the Finder for a card outside a journal. */
     private void showInNavigator() {
+        if (shown != null && SharedDocuments.keptHereOnly(shown.anchor())) {
+            if (!DocumentNavigatorTray.revealKept(fxObject(), shown.anchor())) {
+                statusLine.setText("This card is not in a journal, whose Documents tray lists the documents saved only in this knowledge base.");
+            }
+            return;
+        }
         Optional<Path> file = fileOnDisk();
         if (file.isEmpty()) {
             statusLine.setText("No working tree holds the shown document's file; Open file… names one.");
@@ -761,27 +781,35 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                 zoomItem(),
                 new SeparatorMenuItem(),
                 item("Show in Navigator", "stampedDocumentShowInNavigator", "Select the document's file in the journal's Documents tray", this::showInNavigator),
-                item("Show in Finder", "stampedDocumentShowInFinder", "Show the document's file in the Finder", this::showInFinder),
+                fileItem(item("Show in Finder", "stampedDocumentShowInFinder", "Show the document's file in the Finder", this::showInFinder)),
                 new SeparatorMenuItem(),
                 item("Open file…", "stampedDocumentOpenFile", "Choose an .adoc file; it is materialized if the store lacks it, one in a folder without git is read as one version, and one with no commit yet in a repository is offered a first commit", this::chooseFile),
+                item("New Document", "stampedDocumentNewDocument", "Start a document saved only in this knowledge base, not in a separate file, and show it here", this::newDocument),
+                copyItem,
                 item("Refresh", "stampedDocumentRefresh", "Re-read the documents the store holds, and the one shown", this::refresh),
-                item("Export…", "stampedDocumentExport", "Write the document from the store back into a repository's working tree at its recorded path, and compare it with HEAD", this::chooseExportTarget),
+                fileItem(item("Export…", "stampedDocumentExport", "Write the document from the store back into a repository's working tree at its recorded path, and compare it with HEAD", this::chooseExportTarget)),
                 item("Print to PDF…", "stampedDocumentPrintPdf", "Save the document, with the documents it includes, as a PDF where you choose, compiled by your installed typst, and open it", this::chooseAndPrint),
                 new SeparatorMenuItem(),
-                item("Materialize", "stampedDocumentMaterialize", "Write the commits the knowledge base lacks of this file and of every file it includes, each as its own document", this::materialize),
-                item("Rebuild from Git", "stampedDocumentRebuild", "Remove this document from the knowledge base and read it in again from git, which contains everything the document has", this::rebuildFromGit),
-                item("Start Git History", "stampedDocumentStartGit", "Make the folder of a document read from a folder without git a repository, with the file as its first commit, and read the document in again from git", this::startGitHistory),
+                fileItem(item("Materialize", "stampedDocumentMaterialize", "Write the commits the knowledge base lacks of this file and of every file it includes, each as its own document", this::materialize)),
+                fileItem(item("Rebuild from Git", "stampedDocumentRebuild", "Remove this document from the knowledge base and read it in again from git, which contains everything the document has", this::rebuildFromGit)),
+                fileItem(item("Start Git History", "stampedDocumentStartGit", "Make the folder of a document read from a folder without git a repository, with the file as its first commit, and read the document in again from git", this::startGitHistory)),
                 sharingItem(DocumentSharing.Gesture.SHARE, "stampedDocumentShare"),
                 sharingItem(DocumentSharing.Gesture.MAKE_LOCAL, "stampedDocumentMakeLocal"),
                 sharingItem(DocumentSharing.Gesture.DELETE, "stampedDocumentDelete"),
-                item(DocumentRemoval.TITLE, "stampedDocumentRemove", "Remove this document, with its annotations, from the knowledge base. Its file stays where it is, and opening the file reads it back in", this::removeFromKnowledgeBase),
+                fileItem(item(DocumentRemoval.TITLE, "stampedDocumentRemove", "Remove this document, with its annotations, from the knowledge base. Its file stays where it is, and opening the file reads it back in", this::removeFromKnowledgeBase)),
                 item("Remove Superseded Documents", "stampedDocumentRemoveSuperseded", "Delete the prose-element documents that vertex documents of the same working tree and path replace", this::removeSuperseded),
                 new SeparatorMenuItem(),
                 item("Show history", "stampedDocumentHistory", "The STAMPs of the selected lines, or of the whole document, in order", this::showHistory),
                 new SeparatorMenuItem(),
                 item("Go to page…", "stampedDocumentGoToPage", "Scroll the Page layout to a page by its number", this::goToPage));
         // What sharing offers follows what the shown document is.
-        overflow.setOnShowing(e -> sharingItems.forEach((gesture, item) -> item.setVisible(shown != null && gesture.offered(shown.anchor()))));
+        overflow.setOnShowing(e -> {
+            sharingItems.forEach((gesture, item) -> item.setVisible(shown != null && gesture.offered(shown.anchor())));
+            // a document saved only in this knowledge base has no file for these to act on, and is copied from no other
+            boolean keptHere = shown != null && SharedDocuments.keptHereOnly(shown.anchor());
+            fileItems.forEach(item -> item.setVisible(!keptHere));
+            copyItem.setVisible(shown != null && !keptHere);
+        });
         attributesMenu.setId("stampedDocumentAttributes");
         overflow.getItems().addAll(new SeparatorMenuItem(), attributesMenu);
         fillAttributesMenu();
@@ -1829,9 +1857,13 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         long[] readAt = new long[1];
         EditCoordinateRecord edit = editCoordinate();
         java.util.concurrent.atomic.AtomicReference<String> saved = new java.util.concurrent.atomic.AtomicReference<>("");
+        // a document kept only in this knowledge base has no working tree: the one the card was on is not its own, even
+        // when it holds a file of the path the document records, as the file a copy was made from does
+        java.util.concurrent.atomic.AtomicBoolean keptHere = new java.util.concurrent.atomic.AtomicBoolean();
         CompletableFuture.supplyAsync(() -> {
-            home.set(home(anchor, known).orElse(null));
-            Path tree = home.get() != null ? home.get() : known;
+            keptHere.set(SharedDocuments.keptHereOnly(anchor));
+            home.set(keptHere.get() ? null : home(anchor, known).orElse(null));
+            Path tree = keptHere.get() ? null : home.get() != null ? home.get() : known;
             if (changed == null && asOf == Long.MAX_VALUE) {
                 saved.set(readSavedChanges(anchor, tree, edit));
             }
@@ -1850,6 +1882,9 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             if (loaded == null) {
                 statusLine.setText("The store holds no manifest for that document.");
                 return;
+            }
+            if (keptHere.get()) {
+                repoRoot = null;                                       // nothing follows a repository for it
             }
             long showing = System.nanoTime();
             show(loaded);
@@ -3247,6 +3282,65 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
     /** The menu's sharing gestures, each shown when the document is one it is for. */
     private final Map<DocumentSharing.Gesture, MenuItem> sharingItems = new java.util.EnumMap<>(DocumentSharing.Gesture.class);
 
+    /** The More menu's items that act on a document's file, hidden for a document saved only in this knowledge base. */
+    private final List<MenuItem> fileItems = new ArrayList<>();
+
+    /** Copy into This Knowledge Base, offered for a document that is not kept only here. */
+    private final MenuItem copyItem = item("Copy into This Knowledge Base", "stampedDocumentCopyIntoKnowledgeBase",
+            "Copy this document into the knowledge base as a document of its own, saved only there, with each line's author and date."
+                    + " The file stays as it is", this::copyIntoKnowledgeBase);
+
+    private MenuItem fileItem(MenuItem item) {
+        fileItems.add(item);
+        return item;
+    }
+
+    /**
+     * Asks for a title, then makes a document saved only in this knowledge base and shows it on this
+     * card (decision 3 of {@code plan-2026-11-28-documents-kept-only-here}, settled by KEC on 2026-11-28).
+     * Refused, with the reason, in a knowledge base kept only in memory.
+     */
+    private void newDocument() {
+        Optional<String> refused = KeptHereDocuments.refusedHere();
+        if (refused.isPresent()) {
+            statusLine.setText(refused.get());
+            return;
+        }
+        EditCoordinateRecord edit = editCoordinate();
+        NewDocumentDialog.ask(window()).ifPresent(title -> make("Writing " + title + " in the knowledge base …",
+                () -> KeptHereDocuments.newDocument(title, edit)));
+    }
+
+    /**
+     * Copies the shown document into the knowledge base as a document of its own, with each line's
+     * author and date, and shows the copy on this card; the document and its file stay as they are.
+     */
+    private void copyIntoKnowledgeBase() {
+        if (shown == null) {
+            statusLine.setText("Choose a document first.");
+            return;
+        }
+        PublicId source = shown.anchor();
+        EditCoordinateRecord edit = editCoordinate();
+        make("Copying into the knowledge base …", () -> KeptHereDocuments.copy(source, edit));
+    }
+
+    /** Makes a document kept only here off the FX thread, then shows it on this card and in the tray. */
+    private void make(String doing, java.util.function.Supplier<KeptHereDocuments.Made> making) {
+        statusLine.setText(doing);
+        CompletableFuture.supplyAsync(making).whenComplete((made, failure) -> Platform.runLater(() -> {
+            if (failure != null) {
+                Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
+                statusLine.setText(cause.getMessage());
+                return;
+            }
+            DocumentNavigatorTray.keptChanged(fxObject(), made.anchor());
+            views.select(DocumentSurfaceView.View.READING);
+            open(made.anchor(), made.report(), null);
+            listShown(made.anchor());
+        }));
+    }
+
     private MenuItem sharingItem(DocumentSharing.Gesture gesture, String id) {
         MenuItem item = item(gesture.title, id, gesture.tooltip, () -> {
             if (shown == null) {
@@ -4625,7 +4719,8 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             statusLine.setText("Choose a document first.");
             return;
         }
-        Optional<StoredBlock> after = surface.selectedEditableBlock();
+        // a document of its title alone, as a new one is, takes its first block after the title
+        Optional<StoredBlock> after = surface.selectedEditableBlock().or(() -> surface.titleAlone() ? Optional.ofNullable(shown.root()) : Optional.empty());
         if (after.isEmpty()) {
             statusLine.setText("Select a line of a paragraph or listing; the new " + insertion.label().toLowerCase() + " goes after its block.");
             return;

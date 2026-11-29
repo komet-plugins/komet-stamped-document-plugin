@@ -45,7 +45,8 @@ import java.util.OptionalLong;
  * assistant's {@code propose_block_insert} and the headless runner add a block the same way
  * (ike-lab-documents topic {@code dev-komet-actions}; IKE-Network/ike-issues#806, #1300).
  *
- * <p>The input's subject is the block to insert after, a block whose members are all lines; its
+ * <p>The input's subject is the block to insert after, a block whose members are all lines, or the
+ * document's root vertex when the document holds its header alone, as a new one does; its
  * two fields are the new block's kind, the starter set's {@code Document paragraph} or
  * {@code Document listing} concept, and the new block's text, one line per line. The result takes
  * the {@code Version change result pattern}: the version written is the new block's, under the
@@ -98,11 +99,14 @@ public final class AddDocumentBlock implements KometAction {
         }
         long after = input.subject().nid();
         Entity<?> entity = EntityHandle.get(after).orNull();
+        // the document's root stands for its header: a new block after it is the first after the title, as a new document needs
+        boolean root = entity instanceof SemanticEntity<?> vertex && VertexReader.isDocumentPattern(vertex.patternNid())
+                && vertex.referencedComponentNid() == vertex.patternNid();
         if (!(entity instanceof SemanticEntity<?> semantic) || (semantic.patternNid() != IkePattern.DOCUMENT_BLOCK_PATTERN.nid()
-                && !(VertexReader.isDocumentPattern(semantic.patternNid()) && semantic.referencedComponentNid() != semantic.patternNid()))) {
+                && !(VertexReader.isDocumentPattern(semantic.patternNid()) && semantic.referencedComponentNid() != semantic.patternNid()) && !root)) {
             return KometActionResult.refused(input, "The subject is not a block of a document.");
         }
-        PublicId anchor = PrimitiveData.publicId(semantic.referencedComponentNid());
+        PublicId anchor = root ? semantic.publicId() : PrimitiveData.publicId(semantic.referencedComponentNid());
         OptionalLong pendingAuthor = DocumentEditor.blockingAuthor(anchor, edit);
         if (pendingAuthor.isPresent()) {
             return KometActionResult.refused(input, "An edit of this document by "

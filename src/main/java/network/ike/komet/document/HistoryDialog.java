@@ -190,7 +190,7 @@ final class HistoryDialog {
             scope.setDisable(true);
         }
         Label note = new Label(fromHere
-                ? "Each version is a save in this knowledge base, or a commit the document came with. Selecting one highlights the lines it introduced in the Reading view."
+                ? "Each version is a save in this knowledge base, or what the document came with: the commits or the lines it was made from. Selecting one highlights the lines it introduced in the Reading view."
                 : "Selecting a commit highlights the lines it introduced in the Reading view.");
         note.setWrapText(true);
         note.setStyle("-fx-text-fill: #5f6b7a; -fx-font-size: 11;");
@@ -200,7 +200,11 @@ final class HistoryDialog {
         Runnable load = () -> {
             boolean whole = scope.getValue().equals("Repository") || file == null;
             if (root == null) {
-                table.setItems(FXCollections.observableArrayList(versions.stream().map(stamp -> versionRow(stamp, summaries, view)).toList()));
+                // the version that made the document is the one its source names by a revision from its text, not a commit
+                long made = versions.stream().filter(stamp -> summaries.sha(stamp.nid()).filter(VertexMaterializer::textRevision).isPresent())
+                        .mapToLong(StampEntity::time).max().orElse(Long.MIN_VALUE);
+                boolean copied = versions.stream().anyMatch(stamp -> stamp.time() < made);
+                table.setItems(FXCollections.observableArrayList(versions.stream().map(stamp -> versionRow(stamp, summaries, view, made, copied)).toList()));
                 return;
             }
             CompletableFuture.supplyAsync(() -> {
@@ -275,10 +279,19 @@ final class HistoryDialog {
      * A row for one version read from the knowledge base: the commit it came from, when the document came
      * from git with it, or a save made in this knowledge base, which has no commit.
      */
-    private static Row versionRow(StampEntity<?> stamp, CommitSummaries summaries, ViewCalculator view) {
+    private static Row versionRow(StampEntity<?> stamp, CommitSummaries summaries, ViewCalculator view, long made, boolean copied) {
         String sha = summaries.sha(stamp.nid()).orElse("");
-        String summary = summaries.record(stamp.nid()).map(StampRecord::summary)
-                .orElse(sha.isEmpty() ? "Saved in this knowledge base." : "");
+        String summary;
+        if (VertexMaterializer.textRevision(sha)) {
+            // made here, by New Document or Copy into This Knowledge Base: its revision names no commit to show
+            sha = "";
+            summary = copied ? "Copied into this knowledge base." : "Made in this knowledge base.";
+        } else if (sha.isEmpty()) {
+            // before the document was made here: the lines a copy brought, each with who wrote it and when
+            summary = stamp.time() < made ? "Lines written then, copied in with the document." : "Saved in this knowledge base.";
+        } else {
+            summary = summaries.record(stamp.nid()).map(StampRecord::summary).orElse("");
+        }
         GitOperations.Commit commit = new GitOperations.Commit(sha, ResponsiblePersons.authorName(view, stamp.authorNid()),
                 VERSION_TIME.format(java.time.Instant.ofEpochMilli(stamp.time())), summary);
         return new Row(commit, sha.isEmpty() ? Optional.empty() : summaries.committers().of(view, sha), stamp.nid());

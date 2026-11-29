@@ -5826,7 +5826,7 @@ public final class DocumentSurfaceView {
         boolean structural = editableBlockOfSelection().isEmpty() || editing != null;
         editItem.setDisable(structural);
         deleteItem.setDisable(structural);
-        insertMenu.setDisable(structural);
+        insertMenu.setDisable(structural && (editing != null || !titleAlone()));
         formatMenu.setDisable(editing != null ? editing.structuredEditor != null : !canMark());
         refreshInsertMenu();
         refreshFoldMenu(area);
@@ -6747,6 +6747,18 @@ public final class DocumentSurfaceView {
         item.setId(insertion.id());
         item.setOnAction(e -> host.insertAfterSelection(insertion));
         return item;
+    }
+
+    /**
+     * Whether the document shown holds its header alone, with no block yet, as a new document does
+     * (decision 3 of {@code plan-2026-11-28-documents-kept-only-here}): Insert then puts the first
+     * block after the title, wherever the selection is.
+     *
+     * @return whether the shown document has no block but its root
+     */
+    boolean titleAlone() {
+        return assembly != null && assembly.members().size() == 1 && assembly.host().document().blocks().values().stream()
+                .allMatch(block -> block.kind() == design.knowledge.stamp.adoc.dialect.Block.Kind.DOCUMENT);
     }
 
     /** @return the editable block the selection starts in, for the host's structural verbs */
