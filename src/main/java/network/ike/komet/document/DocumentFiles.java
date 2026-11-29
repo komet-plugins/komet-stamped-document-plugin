@@ -55,6 +55,8 @@ public final class DocumentFiles {
         ALREADY,
         /** The file changed after Komet last read or wrote it, so it was not overwritten. */
         CHANGED_OUTSIDE,
+        /** The document has no file: the knowledge base now contains the edit as a version of the document. */
+        SAVED_HERE,
         /** No edit is pending, or Komet cannot tell where the document's file is. */
         NOTHING
     }
@@ -84,6 +86,7 @@ public final class DocumentFiles {
                 case ALREADY -> name + " already holds the edit.";
                 case CHANGED_OUTSIDE -> name + " changed after Komet read it, so Komet did not overwrite it."
                         + " Commit or discard that change in git, or discard the edit here.";
+                case SAVED_HERE -> "Saved in this knowledge base.";
                 case NOTHING -> file == null ? "Komet cannot tell where the document's file is." : "No edit is pending.";
             };
         }
@@ -204,6 +207,28 @@ public final class DocumentFiles {
     }
 
     /**
+     * Saves the pending edit of a document kept in this knowledge base alone, which has no file to
+     * write: the edit becomes a version of the document, with the author it was made under and the
+     * time of the save, as Save does for a file in a folder without git (decision 2 of
+     * {@code plan-2026-11-28-documents-kept-only-here}, settled by KEC on 2026-11-28).
+     *
+     * @param anchor the document anchor's id
+     * @return what saving did: {@link Outcome#SAVED_HERE}, or {@link Outcome#NOTHING} when no edit is pending
+     * @throws IllegalArgumentException when the document is not kept in this knowledge base alone
+     */
+    public static synchronized Saved saveHere(PublicId anchor) {
+        if (!SharedDocuments.keptHereOnly(anchor)) {
+            throw new IllegalArgumentException(DocumentScopes.name(anchor) + " is not kept only in this knowledge base");
+        }
+        Optional<dev.ikm.tinkar.entity.transaction.Transaction> pending = DocumentEditor.pending(anchor);
+        if (pending.isEmpty()) {
+            return new Saved(Outcome.NOTHING, null, false);
+        }
+        pending.get().commit();
+        return new Saved(Outcome.SAVED_HERE, null, false);
+    }
+
+    /**
      * Puts a document's file back as last committed, as discarding its edit does, unless the file
      * changed after Komet last read or wrote it.
      *
@@ -242,6 +267,9 @@ public final class DocumentFiles {
     public static boolean unsaved(PublicId anchor) {
         if (DocumentEditor.pending(anchor).isEmpty()) {
             return false;
+        }
+        if (SharedDocuments.keptHereOnly(anchor)) {
+            return true;                                   // no file: a pending edit is unsaved until Save makes it a version
         }
         Optional<Path> root = rootOf(anchor);
         Optional<GitDocumentExporter.Exported> pending = GitDocumentExporter.export(anchor, true);

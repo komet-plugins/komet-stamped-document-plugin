@@ -22,6 +22,7 @@ import dev.ikm.tinkar.common.service.PrimitiveData;
 import dev.ikm.tinkar.coordinate.Coordinates;
 import dev.ikm.tinkar.coordinate.edit.EditCoordinateRecord;
 import dev.ikm.tinkar.entity.EntityHandle;
+import dev.ikm.tinkar.entity.EntityService;
 import dev.ikm.tinkar.entity.boundary.DataKind;
 import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
 import dev.ikm.tinkar.entity.boundary.ModuleKinds;
@@ -181,11 +182,69 @@ class SharedDocumentsIT {
 
         SharedDocuments.makeLocal(List.of(anchor), edit, "Ada", folder);
         assertEquals(DataKind.LOCAL, SharedDocuments.kind(anchor), "kept here, with no file");
-        assertTrue(SharedDocuments.keptHereOnly(anchor) && SharedDocuments.readOnly(anchor));
+        assertTrue(SharedDocuments.keptHereOnly(anchor) && SharedDocuments.noFileHere(anchor));
+        assertFalse(SharedDocuments.readOnly(anchor), "kept only here, it is edited here");
         SharedDocuments.Done deleted = SharedDocuments.delete(List.of(anchor), "Ada", folder);
         assertTrue(deleted.report().endsWith("is deleted."), deleted.report());
         assertEquals(DataKind.KNOWLEDGE, SharedDocuments.kind(anchor), "it is gone");
         assertEquals(1, SharedFolder.removals(folder).size(), "a document kept only here leaves no marker of its own");
+    }
+
+    /**
+     * A document kept only in this knowledge base is edited as any document is, and Save records the
+     * pending edit as one version, under the person and at the time of the save; Discard takes a
+     * pending edit back (decisions 1 and 2 of {@code plan-2026-11-28-documents-kept-only-here},
+     * settled by KEC on 2026-11-28).
+     */
+    @Test
+    void aDocumentKeptOnlyHereIsEditedAndEachSaveIsAVersion() throws Exception {
+        Path dir = repository("kept-here");
+        Path file = dir.resolve("case.adoc");
+        Files.writeString(file, "= Case\n\nA line.\n\nAnother paragraph.\n");
+        commit(dir, "Write it");
+        PublicId anchor = GitDocumentMaterializer.materialize(dir, file).anchor();
+        DocumentFiles.remember(anchor, dir, "case.adoc", Files.readAllLines(file));
+        Path folder = root.resolve("shared-kept-here");
+        SharedDocuments.share(List.of(anchor), edit, folder);
+        Files.move(dir, root.resolve("kept-here-gone"));                           // the file is not on this computer
+        SharedDocuments.makeLocal(List.of(anchor), edit, "Ada", folder);
+        assertTrue(SharedDocuments.keptHereOnly(anchor), "kept only in this knowledge base");
+        assertEquals(DocumentFiles.Outcome.NOTHING, DocumentFiles.saveHere(anchor).outcome(), "nothing pending yet");
+
+        DocumentEditor.Edit edited = DocumentEditor.editBlock(anchor, paragraph(anchor, "A line."), "A changed line.\n", edit);
+        assertTrue(edited.changedAnything());
+        assertTrue(DocumentEditor.pending(anchor).isPresent(), "the edit is pending until Save");
+        assertTrue(DocumentFiles.unsaved(anchor), "with no file, a pending edit is unsaved");
+
+        long before = System.currentTimeMillis();
+        DocumentFiles.Saved saved = DocumentFiles.saveHere(anchor);
+        assertEquals(DocumentFiles.Outcome.SAVED_HERE, saved.outcome());
+        assertEquals("Saved in this knowledge base.", saved.report());
+        assertTrue(DocumentEditor.pending(anchor).isEmpty(), "the save made it a version");
+        assertFalse(DocumentFiles.unsaved(anchor));
+        GitDocumentMaterializer.StoredLine changed = GitDocumentMaterializer.load(anchor).orElseThrow().lines().stream()
+                .filter(l -> l.text().equals("A changed line.")).findFirst().orElseThrow();
+        assertEquals(edit.getAuthorNidForChanges(), changed.latest().authorNid(), "the version is the person's");
+        assertTrue(changed.latest().time() >= before && changed.latest().time() != Long.MAX_VALUE, "at the time of the save");
+        assertEquals(DataKind.LOCAL, EntityBoundaries.kindOf(changed.nid()), "it stays where the document is");
+        assertEquals(DataKind.LOCAL, EntityBoundaries.kindOf(EntityService.get().nidForPublicId(changed.latest().publicId())),
+                "under the document's own module");
+        assertTrue(GitDocumentMaterializer.load(anchor).orElseThrow().lines().stream().noneMatch(l -> l.text().equals("A line.")));
+        List<dev.ikm.tinkar.entity.StampEntity<?>> versions = DocumentEditor.versions(anchor);
+        assertEquals(changed.latest().nid(), versions.getFirst().nid(), "the save is the newest version");
+        assertTrue(versions.size() >= 2, "after the commit the document came with: " + versions.size());
+
+        DocumentEditor.editBlock(anchor, paragraph(anchor, "Another paragraph."), "A paragraph to discard.\n", edit);
+        List<String> withPending = GitDocumentMaterializer.load(anchor, true).orElseThrow().lines().stream()
+                .map(GitDocumentMaterializer.StoredLine::text).toList();
+        assertTrue(withPending.contains("A changed line.") && withPending.contains("A paragraph to discard."),
+                "a pending edit is read over the last save, not over the commit the document came with: " + withPending);
+        assertTrue(DocumentEditor.cancel(anchor), "Discard takes the pending edit back");
+        List<String> texts = GitDocumentMaterializer.load(anchor).orElseThrow().lines().stream().map(GitDocumentMaterializer.StoredLine::text).toList();
+        assertTrue(texts.contains("Another paragraph.") && texts.contains("A changed line.") && !texts.contains("A paragraph to discard."),
+                "as last saved: " + texts);
+
+        SharedDocuments.delete(List.of(anchor), "Ada", folder);
     }
 
     @Test

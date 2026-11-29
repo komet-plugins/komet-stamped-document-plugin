@@ -15,6 +15,7 @@
  */
 package network.ike.komet.document;
 
+import design.knowledge.stamp.adoc.model.StampRecord;
 import dev.ikm.tinkar.coordinate.view.calculator.ViewCalculator;
 import dev.ikm.tinkar.entity.StampEntity;
 import javafx.application.Platform;
@@ -74,9 +75,16 @@ final class HistoryDialog {
         private final SimpleStringProperty date;
         private final SimpleStringProperty summary;
         private final GitOperations.Commit commit;
+        /** The STAMP the row stands for when it is a version read from the knowledge base, else 0. */
+        private final long stampNid;
 
         Row(GitOperations.Commit commit, Optional<Committers.Committed> committed) {
+            this(commit, committed, 0);
+        }
+
+        Row(GitOperations.Commit commit, Optional<Committers.Committed> committed, long stampNid) {
             this.commit = commit;
+            this.stampNid = stampNid;
             this.committed = committed;
             this.committer = new SimpleStringProperty(committed.map(Committers.Committed::name).orElse(""));
             this.sha = new SimpleStringProperty(commit.shortSha());
@@ -133,9 +141,13 @@ final class HistoryDialog {
      * @param view         the view that names authors
      * @param identicon    renders a STAMP's identicon
      * @param documentName the document's name, for the title
+     * @param versions     the document's versions read from the knowledge base, newest first, listed when it has no
+     *                     working tree, as a document kept only in this knowledge base has none; may be empty
      */
     static void show(Window owner, Path root, Path file, CommitSummaries summaries, LongConsumer highlight, List<StoredLine> selected,
-                     ViewCalculator view, Function<StampEntity<?>, Image> identicon, String documentName) {
+                     ViewCalculator view, Function<StampEntity<?>, Image> identicon, String documentName,
+                     List<StampEntity<?>> versions) {
+        boolean fromHere = root == null && !versions.isEmpty();
         Map<String, Long> stampBySha = new HashMap<>();
         summaries.shaByStamp().forEach((stamp, sha) -> stampBySha.put(sha, stamp));
 
@@ -165,7 +177,7 @@ final class HistoryDialog {
                 highlight.accept(0);
                 return;
             }
-            Long stamp = stampBySha.get(is.commit.sha());
+            Long stamp = is.stampNid != 0 ? Long.valueOf(is.stampNid) : stampBySha.get(is.commit.sha());
             highlight.accept(stamp == null ? 0 : stamp);
         });
 
@@ -177,7 +189,10 @@ final class HistoryDialog {
             scope.select("Repository");
             scope.setDisable(true);
         }
-        Label note = new Label("Selecting a commit highlights the lines it introduced in the Reading view.");
+        Label note = new Label(fromHere
+                ? "Each version is a save in this knowledge base, or a commit the document came with. Selecting one highlights the lines it introduced in the Reading view."
+                : "Selecting a commit highlights the lines it introduced in the Reading view.");
+        note.setWrapText(true);
         note.setStyle("-fx-text-fill: #5f6b7a; -fx-font-size: 11;");
         HBox scopes = new HBox(10, scope, note);
         scopes.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
@@ -185,7 +200,7 @@ final class HistoryDialog {
         Runnable load = () -> {
             boolean whole = scope.getValue().equals("Repository") || file == null;
             if (root == null) {
-                table.setItems(FXCollections.observableArrayList());
+                table.setItems(FXCollections.observableArrayList(versions.stream().map(stamp -> versionRow(stamp, summaries, view)).toList()));
                 return;
             }
             CompletableFuture.supplyAsync(() -> {
@@ -213,7 +228,12 @@ final class HistoryDialog {
 
         TabPane tabs = new TabPane();
         tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
-        Tab commitsTab = new Tab("Commits", commitsPane);
+        if (fromHere) {
+            scope.setVisible(false);
+            scope.setManaged(false);
+            sha.setText("Commit");
+        }
+        Tab commitsTab = new Tab(fromHere ? "Versions" : "Commits", commitsPane);
         tabs.getTabs().add(commitsTab);
         if (!selected.isEmpty()) {
             VBox box = new VBox(6);
@@ -246,5 +266,21 @@ final class HistoryDialog {
         dialog.initOwner(owner);
         dialog.setOnHidden(e -> highlight.accept(0));
         dialog.show();
+    }
+
+    private static final java.time.format.DateTimeFormatter VERSION_TIME =
+            java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(java.time.ZoneId.systemDefault());
+
+    /**
+     * A row for one version read from the knowledge base: the commit it came from, when the document came
+     * from git with it, or a save made in this knowledge base, which has no commit.
+     */
+    private static Row versionRow(StampEntity<?> stamp, CommitSummaries summaries, ViewCalculator view) {
+        String sha = summaries.sha(stamp.nid()).orElse("");
+        String summary = summaries.record(stamp.nid()).map(StampRecord::summary)
+                .orElse(sha.isEmpty() ? "Saved in this knowledge base." : "");
+        GitOperations.Commit commit = new GitOperations.Commit(sha, ResponsiblePersons.authorName(view, stamp.authorNid()),
+                VERSION_TIME.format(java.time.Instant.ofEpochMilli(stamp.time())), summary);
+        return new Row(commit, sha.isEmpty() ? Optional.empty() : summaries.committers().of(view, sha), stamp.nid());
     }
 }

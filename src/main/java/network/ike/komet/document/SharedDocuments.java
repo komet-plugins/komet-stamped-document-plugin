@@ -119,11 +119,23 @@ public final class SharedDocuments {
 
     /**
      * @param anchor a document's anchor
-     * @return whether its record is not a file on this computer, so its text is not edited here: a shared document
-     *         whose file is elsewhere, or one kept in this knowledge base alone
+     * @return whether its record is not a file on this computer: a shared document whose file is elsewhere, or one
+     *         kept in this knowledge base alone. Its annotations are written in the knowledge base, since there is no
+     *         repository here to commit them in.
+     */
+    public static boolean noFileHere(PublicId anchor) {
+        return shared(anchor) && DocumentFiles.rootOf(anchor).isEmpty() || keptHereOnly(anchor);
+    }
+
+    /**
+     * @param anchor a document's anchor
+     * @return whether its text is not edited here: a shared document whose file is elsewhere. Its record is that
+     *         file, so the person who has the file edits it. A document kept in this knowledge base alone is edited
+     *         here, and Save records the edit as a version (decisions 1 and 2 of
+     *         {@code plan-2026-11-28-documents-kept-only-here}, settled by KEC on 2026-11-28).
      */
     public static boolean readOnly(PublicId anchor) {
-        return shared(anchor) && DocumentFiles.rootOf(anchor).isEmpty() || keptHereOnly(anchor);
+        return shared(anchor) && DocumentFiles.rootOf(anchor).isEmpty();
     }
 
     /**
@@ -134,8 +146,8 @@ public final class SharedDocuments {
      */
     static void requireEditable(PublicId anchor) {
         if (readOnly(anchor)) {
-            throw new IllegalArgumentException(DocumentScopes.name(anchor) + (shared(anchor) ? " is shared, and its file is not on this computer"
-                    : " is kept only in this knowledge base, with no file") + ", so its text is not edited here; you can comment on it");
+            throw new IllegalArgumentException(DocumentScopes.name(anchor)
+                    + " is shared, and its file is not on this computer, so its text is not edited here; you can comment on it");
         }
     }
 
@@ -382,7 +394,7 @@ public final class SharedDocuments {
      * @throws Refused why nothing was written
      */
     public static PublicId comment(PublicId anchor, List<Long> lines, String text, EditCoordinate edit) {
-        if (!readOnly(anchor)) {
+        if (!noFileHere(anchor)) {
             throw new Refused("A comment on this document is a commit in its repository.");
         }
         if (text == null || text.isBlank()) {

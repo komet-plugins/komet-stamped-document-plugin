@@ -202,8 +202,9 @@ final class RepositoryPanel extends TitledPane {
 
     private void showNone() {
         state = null;
-        root.setText(host.sharing().map(who -> "This document is " + (who.equals("shared") ? "shared, and its file is not on this computer"
-                        : "kept " + who + ", with no file") + ". You can read it and comment on it.")
+        root.setText(host.sharing().map(who -> who.equals("shared")
+                        ? "This document is shared, and its file is not on this computer. You can read it and comment on it."
+                        : "Saved only in this knowledge base, not in a separate file.")
                 .orElse("No working tree holds the document's file. Open file… names one, New… makes one, or Clone… brings one."));
         remotes.getChildren().setAll(new Label("—"));
         branch.setText("—");

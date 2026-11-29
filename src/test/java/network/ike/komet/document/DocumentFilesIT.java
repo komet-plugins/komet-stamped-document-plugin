@@ -388,6 +388,16 @@ class DocumentFilesIT {
         assertEquals(Files.readAllLines(file), lines(anchor, false));
         assertFalse(Files.exists(folder.resolve(".git")), "no repository is made");
 
+        // An edit made after the save is read over the save, and its own save keeps the first in the file: the edit's
+        // base is every committed version, not the version read from the file (found on 2026-11-28, when the second
+        // save wrote the first edit's line back as it was before).
+        DocumentEditor.editBlock(anchor, paragraph(anchor, "The third paragraph."), "The third paragraph, saved later.", edit);
+        assertTrue(lines(anchor, true).contains("The second paragraph, saved."), "the first save stays under the pending edit");
+        assertEquals(DocumentFiles.Outcome.SAVED, DocumentFiles.save(anchor, folder).outcome());
+        List<String> written = Files.readAllLines(file);
+        assertTrue(written.contains("The second paragraph, saved.") && written.contains("The third paragraph, saved later."), String.valueOf(written));
+        assertEquals(written, lines(anchor, false));
+
         // Starting git history: the folder becomes a repository, and the document is read from git under the same identity.
         git(folder, "init", "-q", "-b", "main");
         git(folder, "config", "user.name", "Rita Reviewer");

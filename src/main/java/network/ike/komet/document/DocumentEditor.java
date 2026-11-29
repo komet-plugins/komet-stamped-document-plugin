@@ -960,6 +960,46 @@ public final class DocumentEditor {
     }
 
     /**
+     * The STAMPs of a document's versions, newest first: one for each commit that was read in from
+     * git and for each save of a document kept only in this knowledge base, as the History view
+     * lists them for a document with no file (decision 2 of
+     * {@code plan-2026-11-28-documents-kept-only-here}, settled by KEC on 2026-11-28). They are
+     * read from the versions of the document's own pattern's semantics, for a document stored as
+     * vertices, else from its manifest's; a pending edit is not one.
+     *
+     * @param anchor the document anchor's id
+     * @return the STAMPs, newest first; empty when the knowledge base does not contain the document
+     */
+    public static List<StampEntity<?>> versions(PublicId anchor) {
+        java.util.Set<Long> stamps = new java.util.LinkedHashSet<>();
+        if (anchor == null || !PrimitiveData.get().hasPublicId(anchor)) {
+            return List.of();
+        }
+        java.util.function.Consumer<Iterable<?>> collect = versions -> {
+            for (Object o : versions) {
+                if (o instanceof SemanticEntityVersion v && !v.uncommitted()) {
+                    stamps.add(v.stampNid());
+                }
+            }
+        };
+        if (VertexReader.isVertexDocument(anchor)) {
+            long patternNid = semantic(EntityService.get().nidForPublicId(anchor)).patternNid();
+            EntityService.get().forEachSemanticOfPattern(patternNid, s -> collect.accept(s.versions()));
+        } else {
+            long manifestNid = manifestNid(anchor);
+            if (manifestNid != 0) {
+                collect.accept(semantic(manifestNid).versions());
+            }
+        }
+        List<StampEntity<?>> found = new ArrayList<>();
+        for (long nid : stamps) {
+            EntityService.get().getStamp(nid).ifPresent(found::add);
+        }
+        found.sort(java.util.Comparator.comparingLong((StampEntity<?> s) -> s.time()).reversed());
+        return List.copyOf(found);
+    }
+
+    /**
      * The uncommitted versions a pending edit wrote, one transaction's under one STAMP: the
      * manifest's, or, for a document stored as vertices, those of its own pattern's semantics,
      * which hold that document's vertices and nothing else (IKE-Network/ike-issues#1313).
@@ -1486,6 +1526,13 @@ public final class DocumentEditor {
     static long pendingBase(PublicId anchor) {
         Optional<Transaction> transaction = pending(anchor);
         if (transaction.isEmpty()) {
+            return Long.MAX_VALUE;
+        }
+        if (SharedDocuments.keptHereOnly(anchor) || VertexMaterializer.textRevision(baseCommit(transaction.get()))) {
+            // No git commit can arrive while the edit is pending, so every committed version, each save after the
+            // version the edit names among them, is what the edit was made on: a document kept only in this knowledge
+            // base (plan-2026-11-28-documents-kept-only-here, decision 2), or a file in a folder without git, whose
+            // saves were otherwise hidden by the next edit and written back as they were before it.
             return Long.MAX_VALUE;
         }
         long time = baseTime(EntityService.get().nidForPublicId(anchor), baseCommit(transaction.get()));

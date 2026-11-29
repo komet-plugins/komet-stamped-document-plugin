@@ -1971,7 +1971,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         if (pendingEdit) {
             pendingBar.showSigned(signsAnnotations());
         }
-        pendingBar.committable(!VertexMaterializer.textRevision(shown.commit()));
+        pendingBar.committable(!VertexMaterializer.textRevision(shown.commit()) && !SharedDocuments.keptHereOnly(shown.anchor()));
         pendingBar.show(pendingEdit, loaded.restorable(), edited, editedDocuments,
                 members.values().stream().filter(Loaded::pending).allMatch(Loaded::saved));
         askAboutUnsaved();
@@ -3480,7 +3480,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             return;
         }
         Optional<DocumentAssembly.Located> without = shown == null || surface.selection().isEmpty() ? Optional.empty()
-                : located().filter(where -> SharedDocuments.readOnly(where.member().document().anchor()));
+                : located().filter(where -> SharedDocuments.noFileHere(where.member().document().anchor()));
         if (without.isPresent()) {
             if (kind != AnnotationKind.COMMENT) {
                 statusLine.setText(displayName(kind) + " is a commit in the document's repository, which is not on this computer. You can comment on it.");
@@ -3610,7 +3610,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             return;
         }
         PublicId anchor = member.document().anchor();
-        if (SharedDocuments.readOnly(anchor)) {
+        if (SharedDocuments.noFileHere(anchor)) {
             statusLine.setText(displayName(AnnotationKind.RETRACTION) + " is a commit in the document's repository, which is not on this computer.");
             return;
         }
@@ -3998,15 +3998,22 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         }));
     }
 
-    /** The History view: the commits of the file and the repository, and the selected lines' STAMPs, pinned until closed. */
+    /**
+     * The History view: the commits of the file and the repository, and the selected lines' STAMPs, pinned until
+     * closed. A document kept only in this knowledge base has no repository: its versions, each save and each commit
+     * it came with, are read from the knowledge base.
+     */
     @Override
     public void showHistory() {
         if (shown == null) {
             statusLine.setText("Choose a document first.");
             return;
         }
-        HistoryDialog.show(window(), repoRoot, selectedFile().or(this::currentFile).orElse(null), summaries, surface::highlightCommit, surface.selectedLines(),
-                view(), this::surfaceIdenticon, documents.getValue() == null ? "" : documents.getValue());
+        boolean keptHere = SharedDocuments.keptHereOnly(shown.anchor());
+        HistoryDialog.show(window(), keptHere ? null : repoRoot, keptHere ? null : selectedFile().or(this::currentFile).orElse(null),
+                summaries, surface::highlightCommit, surface.selectedLines(),
+                view(), this::surfaceIdenticon, documents.getValue() == null ? "" : documents.getValue(),
+                keptHere ? DocumentEditor.versions(shown.anchor()) : List.of());
     }
 
     private final Map<Long, javafx.scene.image.Image> historyBadges = new HashMap<>();
@@ -5227,7 +5234,8 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         CompletableFuture.supplyAsync(() -> {
             List<String> left = new ArrayList<>();
             for (PublicId edited : pending) {
-                Optional<Path> root = DocumentFiles.rootOf(edited);
+                // A document kept only in this knowledge base has no file to put back.
+                Optional<Path> root = SharedDocuments.keptHereOnly(edited) ? Optional.empty() : DocumentFiles.rootOf(edited);
                 DocumentEditor.cancel(edited);
                 // The file goes back as last committed too, or a saved edit would be read from it again.
                 if (root.isPresent()) {
@@ -5308,7 +5316,8 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
     /**
      * Writes the pending edit of the shown document, and of any document it includes that is
      * edited, into their files without committing them (IKE-Network/ike-issues#1313). A file that
-     * changed after Komet read it is not overwritten, and the status line says so. Public for
+     * changed after Komet read it is not overwritten, and the status line says so. A document kept
+     * only in this knowledge base has no file: its edit becomes a version of it here. Public for
      * automation, as Commit is.
      */
     public void savePending() {
@@ -5326,6 +5335,10 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         CompletableFuture.supplyAsync(() -> {
             List<String> said = new ArrayList<>();
             for (PublicId anchor : pending) {
+                if (SharedDocuments.keptHereOnly(anchor)) {
+                    said.add(DocumentFiles.saveHere(anchor).report());     // no file: the save is a version here
+                    continue;
+                }
                 Optional<Path> root = DocumentFiles.rootOf(anchor);
                 said.add(root.isEmpty() ? new DocumentFiles.Saved(DocumentFiles.Outcome.NOTHING, null).report()
                         : uncheck(() -> DocumentFiles.save(anchor, root.get())).report());

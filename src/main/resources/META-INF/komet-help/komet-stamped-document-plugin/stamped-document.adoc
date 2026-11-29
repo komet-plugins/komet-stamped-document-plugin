@@ -63,6 +63,8 @@ Their comment is written in the knowledge base, and reaches you at the next sync
 An affirmation and a refutation are commits in the repository, so they need the file.
 
 *More › Make Local…* takes the document away from everyone else and keeps it here.
+Where your file is not on this computer, it is then a document saved only in this knowledge base.
+You edit it here as you edit any document, and _Save_ records each edit as a version.
 *More › Delete Document…* deletes it for everyone who syncs this knowledge base.
 Your file stays where it is either way, and opening it reads it in again as a local document.
 A comment that another person made is in the shared copy and not in your file, so it goes with the shared copy: at once when you delete the document, and when you quit Komet if you make it local.
@@ -106,8 +108,9 @@ When nothing is pending the bar is not there.
 Message:: A line that says what the edit is for, such as _Mark the dose bold_. You can leave it empty. The commit then names the document and lists what changed.
 Sign:: Signs the commit with your key, so that it can be shown to be yours. The card remembers your choice, and your annotations follow it.
 Save:: Writes the document with your edits into its file, without committing them. Komet also saves every edited document when it quits. Komet does not write over a file that changed after Komet read it: it says so, and you choose. For a file in a folder without git, Save is all there is: the bar has no Commit, and the lines you changed take the time of the save.
+For a document saved only in this knowledge base, Save records your edits as one version of the document, with your name and the time of the save. The bar has no Commit, and your edit stays pending, even when Komet quits, until you save or discard it. _Show history_ lists each save as a version, with the commits the document came with.
 Commit:: Writes the document with your edits into its folder and records them there as your own git commit. Pressing Enter in the message does the same. Nothing is pushed.
-Discard…:: Asks whether to discard the edited lines, and says how many there are. If you agree, the document and its file read as they were last committed.
+Discard…:: Asks whether to discard the edited lines, and says how many there are. If you agree, the document and its file read as they were last committed. A document saved only in this knowledge base reads as it was last saved.
 Restore as pending:: Shows after you discard an edit, or after a commit leaves part of an edit out. It brings that edit back as a pending edit.
 
 When the edits are in more than one document, as with a document and one it includes, each _Commit_ records one document.
