@@ -1303,6 +1303,13 @@ public final class GitDocumentMaterializer {
         String component = repoRoot.toAbsolutePath().normalize().getFileName().toString();
         String key = "document:" + component + "/" + path.replace('\\', '/');
         PublicId root = PublicIds.of(Uuid5.of(GitIdentityAdapter.NAMESPACE, "vertex:" + key + ":document"));
+        Optional<java.util.UUID> declared = VertexMaterializer.available() ? DocumentIdentity.declaredIn(repoRoot, path) : Optional.empty();
+        if (declared.isPresent()) {
+            // known by its document ID wherever it is, unless the knowledge base still holds it under its folder and path:
+            // shared, being edited, or not read since the attribute was added (prose elements know no document ID)
+            PublicId own = DocumentIdentity.rootOf(VertexMaterializer.keptHereKey(declared.get()));
+            return VertexReader.isVertexDocument(own) || !VertexReader.isVertexDocument(root) ? own : root;
+        }
         if (VertexReader.isVertexDocument(root)) {
             return root;                                                     // materialized as vertices (#1313)
         }

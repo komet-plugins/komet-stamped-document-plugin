@@ -241,8 +241,16 @@ public final class VertexMaterializer {
             StampHistory history = repo.stampHistoryOf(file);
             Path relative = history.file();
             String path = relative.toString().replace('\\', '/');
-            Identity documentId = adapter.document(component, path);
-            String key = documentId.key();
+            Optional<java.util.UUID> declared;
+            try {
+                declared = DocumentIdentity.declared(repo.headLines(relative));
+            } catch (IOException notInHead) {
+                declared = Optional.empty();
+            }
+            DocumentIdentity.Keyed keyed = DocumentIdentity.keyed(component, path, declared);
+            DocumentIdentity.requireOwn(keyed, repoRoot.resolve(relative));
+            DocumentIdentity.replace(keyed);                          // a copy read before :document-id: was added
+            String key = keyed.key();
             String name = GitDocumentMaterializer.topicId(repo, relative).orElse(path);
             PublicId patternId = PublicIds.of(Uuid5.of(GitIdentityAdapter.NAMESPACE, "vertex-pattern:" + key));
             Semantic root = semantic("vertex:" + key + ":document");
@@ -259,6 +267,19 @@ public final class VertexMaterializer {
                             + " this file: they have no commit in common. Rename the folder " + component + " to open this file too.");
                 }
             }
+            if (patternWritten && keyed.declared().isPresent() && DocumentEditor.pending(root.publicId()).isEmpty()
+                    && dev.ikm.tinkar.entity.boundary.EntityBoundaries.kindOf(DocumentScopes.rootNid(root.publicId()))
+                    == dev.ikm.tinkar.entity.boundary.DataKind.FILE) {
+                // Known by its document ID, and its history as git walks it now shares no commit with the copy the
+                // knowledge base holds: a rename git does not follow starts the history again. Read it afresh,
+                // rather than write its lines beside the copy's.
+                Set<String> held = recordedCommits(root);
+                if (!held.isEmpty() && history.events().stream().noneMatch(event -> held.contains(event.commit().sha()))) {
+                    LOG.info("{}: its history shares no commit with the copy held under its document ID; reading it afresh", path);
+                    DocumentScopes.dropForRebuild(root.publicId());
+                    patternWritten = false;
+                }
+            }
             Set<String> recorded = patternWritten && onlyNew ? recordedCommits(root) : Set.of();
             int lines = 0;
             int blocks = 0;
@@ -269,8 +290,12 @@ public final class VertexMaterializer {
             boolean segments = segmentsAvailable();
             boolean unchecked = check && segments && patternWritten;
             int skipped = 0;
+            String previousPath = null;
             for (CommitEvent event : history.events()) {
-                boolean contentRecorded = !event.touchesFile() || recorded.contains(event.commit().sha());
+                // a commit that renamed or moved the file without changing its text records its new path (decision 5)
+                boolean moved = previousPath != null && !previousPath.equals(event.pathAtCommit());
+                previousPath = event.pathAtCommit();
+                boolean contentRecorded = !event.touchesFile() && !moved || recorded.contains(event.commit().sha());
                 List<Semantic> pendingAnnotations = new ArrayList<>();
                 List<Semantic> retractions = new ArrayList<>();
                 for (CommitEvent.AnnotationEvent a : event.annotations()) {
@@ -302,7 +327,8 @@ public final class VertexMaterializer {
                     unchecked = false;                           // before the first write: what it compares against must be what the store holds
                     requireSentencesAsDerived(root.publicId(), name, patternId, last);
                 }
-                GitStampTerms.GitStamp stamp = GitStampTerms.GitStamp.of(adapter.coordinatesOf(event, DocumentModules.component(component, path), branch));
+                GitStampTerms.GitStamp stamp = DocumentIdentity.underOwnModule(
+                        GitStampTerms.GitStamp.of(adapter.coordinatesOf(event, DocumentModules.component(component, path), branch)), keyed);
                 GitStampVocabulary.seedIfAbsent(stamp, adapter.author(event.commit().author()));
                 Map<String, Written> now = null;
                 List<GitDocumentMaterializer.Narration> narrated = new ArrayList<>();
@@ -329,6 +355,9 @@ public final class VertexMaterializer {
                                 }
                             }
                         }
+                        writer.semantic(source.publicId(), IkePattern.GIT_SOURCE_PATTERN.publicId(), root.publicId(),
+                                event.pathAtCommit(), event.commit().sha());
+                    } else if (moved && !contentRecorded) {
                         writer.semantic(source.publicId(), IkePattern.GIT_SOURCE_PATTERN.publicId(), root.publicId(),
                                 event.pathAtCommit(), event.commit().sha());
                     }
@@ -447,7 +476,10 @@ public final class VertexMaterializer {
         List<String> lines = java.nio.file.Files.readAllLines(root.resolve(relative));
         String revision = revisionOf(lines);
         GitIdentityAdapter adapter = GitIdentityAdapter.raw();
-        String key = adapter.document(component, path).key();
+        DocumentIdentity.Keyed keyed = DocumentIdentity.keyed(component, path, DocumentIdentity.declared(lines));
+        DocumentIdentity.requireOwn(keyed, root.resolve(relative));
+        DocumentIdentity.replace(keyed);                              // a copy read before :document-id: was added
+        String key = keyed.key();
         String name = GitDocumentMaterializer.topicIdOf(lines).orElse(path);
         PublicId patternId = PublicIds.of(Uuid5.of(GitIdentityAdapter.NAMESPACE, "vertex-pattern:" + key));
         Semantic rootVertex = semantic("vertex:" + key + ":document");
@@ -455,7 +487,9 @@ public final class VertexMaterializer {
         boolean patternWritten = !GitStampVocabulary.entityAbsent(EntityProxy.Pattern.make(patternId));
         if (patternWritten) {
             Set<String> recorded = recordedCommits(rootVertex);
-            if (recorded.contains(revision) || DocumentEditor.pending(rootVertex.publicId()).isPresent()) {
+            // a file known by its document ID and renamed or moved is read again at its new path
+            boolean samePath = GitDocumentMaterializer.recordedPath(rootVertex.publicId()).map(path::equals).orElse(true);
+            if (recorded.contains(revision) && samePath || DocumentEditor.pending(rootVertex.publicId()).isPresent()) {
                 return new GitDocumentMaterializer.Result(rootVertex.publicId(), name, 0, 0, 0, 0, 0, revision);
             }
             DocumentScopes.dropForRebuild(rootVertex.publicId());      // read from an earlier text of the file
@@ -471,8 +505,9 @@ public final class VertexMaterializer {
         boolean segments = segmentsAvailable();
         Map<String, Written> now = snapshot(key, patternId, rootVertex, manifest, text, segments ? firstSegments(lines, revision, path) : null);
         long time = java.nio.file.Files.getLastModifiedTime(root.resolve(relative)).toMillis();
-        GitStampTerms.GitStamp stamp = new GitStampTerms.GitStamp(GitStampTerms.concept(adapter.stamp(revision)), State.ACTIVE, time,
-                author, GitStampTerms.concept(adapter.module(DocumentModules.component(component, path))), KernelConcept.DEVELOPMENT_PATH);
+        GitStampTerms.GitStamp stamp = DocumentIdentity.underOwnModule(new GitStampTerms.GitStamp(GitStampTerms.concept(adapter.stamp(revision)),
+                State.ACTIVE, time, author, GitStampTerms.concept(adapter.module(DocumentModules.component(component, path))),
+                KernelConcept.DEVELOPMENT_PATH), keyed);
         GitStampVocabulary.seedIfAbsent(stamp);
         int written = 0;
         int blocks = 0;

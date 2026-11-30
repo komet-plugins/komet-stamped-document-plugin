@@ -25,6 +25,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Reads one file's STAMP attribution out of its git repository and expresses every STAMP as
@@ -52,9 +53,16 @@ public record GitStampBridge(Path file, StampFile stamps, Map<StampId, GitStampT
             String branch = repo.branch();
             StampFile atHead = repo.stampHistoryOf(file).atHead();
             String module = DocumentModules.component(component, atHead.file().toString());
+            Optional<java.util.UUID> declared;
+            try {
+                declared = DocumentIdentity.declared(repo.headLines(atHead.file()));
+            } catch (IOException notInHead) {
+                declared = Optional.empty();
+            }
+            DocumentIdentity.Keyed keyed = DocumentIdentity.keyed(component, atHead.file().toString().replace('\\', '/'), declared);
             Map<StampId, GitStampTerms.GitStamp> terms = new LinkedHashMap<>();
             for (Map.Entry<StampId, StampRecord> e : atHead.stamps().entrySet()) {
-                terms.put(e.getKey(), GitStampTerms.GitStamp.of(adapter.coordinatesOf(e.getValue(), module, branch)));
+                terms.put(e.getKey(), DocumentIdentity.underOwnModule(GitStampTerms.GitStamp.of(adapter.coordinatesOf(e.getValue(), module, branch)), keyed));
             }
             return new GitStampBridge(atHead.file(), atHead, terms);
         }

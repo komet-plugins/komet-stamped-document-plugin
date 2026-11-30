@@ -45,7 +45,8 @@ import java.util.OptionalLong;
  * {@code dev-komet-actions}; IKE-Network/ike-issues#1306).
  *
  * <p>The input takes the {@code Document block edit input pattern}: the subject is the block's
- * element semantic, and the one further field is the block's new text. The result takes the
+ * element semantic, or a document's root vertex for an edit of its header, and the one further
+ * field is the block's new text. The result takes the
  * {@code Version change result pattern}: the edit writes a new version of the block, under the
  * stamp of the document's one pending edit, and that stamp is the version written. The edit stays
  * uncommitted until the person commits the document in git, which settles it.
@@ -91,12 +92,14 @@ public final class EditDocumentBlock implements KometAction {
         }
         long block = input.subject().nid();
         Entity<?> entity = EntityHandle.get(block).orNull();
-        // A block of the prose-element model, or a block vertex of a document stored as vertices (#1313).
+        // A block of the prose-element model, or a vertex of a document stored as vertices (#1313): a block, or the
+        // document's root, which stands for its header and refers to the document's own pattern.
         if (!(entity instanceof SemanticEntity<?> semantic) || (semantic.patternNid() != IkePattern.DOCUMENT_BLOCK_PATTERN.nid()
-                && !(VertexReader.isDocumentPattern(semantic.patternNid()) && semantic.referencedComponentNid() != semantic.patternNid()))) {
+                && !VertexReader.isDocumentPattern(semantic.patternNid()))) {
             return KometActionResult.refused(input, "The subject is not a block of a document.");
         }
-        PublicId anchor = PrimitiveData.publicId(semantic.referencedComponentNid());
+        boolean root = semantic.referencedComponentNid() == semantic.patternNid();
+        PublicId anchor = root ? semantic.publicId() : PrimitiveData.publicId(semantic.referencedComponentNid());
         OptionalLong pendingAuthor = DocumentEditor.blockingAuthor(anchor, edit);
         if (pendingAuthor.isPresent()) {
             return KometActionResult.refused(input, "An edit of this document by "

@@ -788,12 +788,14 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                 copyItem,
                 item("Refresh", "stampedDocumentRefresh", "Re-read the documents the store holds, and the one shown", this::refresh),
                 keptExportItem,
+                moveItem,
                 fileItem(item("Export…", "stampedDocumentExport", "Write the document from the store back into a repository's working tree at its recorded path, and compare it with HEAD", this::chooseExportTarget)),
                 item("Print to PDF…", "stampedDocumentPrintPdf", "Save the document, with the documents it includes, as a PDF where you choose, compiled by your installed typst, and open it", this::chooseAndPrint),
                 new SeparatorMenuItem(),
                 fileItem(item("Materialize", "stampedDocumentMaterialize", "Write the commits the knowledge base lacks of this file and of every file it includes, each as its own document", this::materialize)),
                 fileItem(item("Rebuild from Git", "stampedDocumentRebuild", "Remove this document from the knowledge base and read it in again from git, which contains everything the document has", this::rebuildFromGit)),
                 fileItem(item("Start Git History", "stampedDocumentStartGit", "Make the folder of a document read from a folder without git a repository, with the file as its first commit, and read the document in again from git", this::startGitHistory)),
+                addIdItem,
                 sharingItem(DocumentSharing.Gesture.SHARE, "stampedDocumentShare"),
                 sharingItem(DocumentSharing.Gesture.MAKE_LOCAL, "stampedDocumentMakeLocal"),
                 sharingItem(DocumentSharing.Gesture.DELETE, "stampedDocumentDelete"),
@@ -813,6 +815,11 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             copyItem.setVisible(shown != null && !keptHere);
             trashItem.setVisible(keptHere);
             keptExportItem.setVisible(keptHere);
+            moveItem.setVisible(keptHere);
+            // a document saved in a file, not shared, whose header names no document ID yet (decision 5)
+            addIdItem.setVisible(shown != null && !keptHere && repoRoot != null && VertexReader.isVertexDocument(shown.anchor())
+                    && !SharedDocuments.shared(shown.anchor())
+                    && DocumentIdentity.declared(shown.lines().stream().map(StoredLine::text).toList()).isEmpty());
         });
         attributesMenu.setId("stampedDocumentAttributes");
         overflow.getItems().addAll(new SeparatorMenuItem(), attributesMenu);
@@ -1839,7 +1846,9 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
      * @param changed the path of the one file of the document shown that an edit just changed, so
      *                the others need not be read again; null to read every file
      */
-    private void open(PublicId anchor, String report, Runnable afterShow, String changed) {
+    private void open(PublicId requested, String report, Runnable afterShow, String changed) {
+        // a document read in again under the document ID its file now names: its folds and settings go with it
+        PublicId anchor = DocumentIdentity.replacedBy(requested).map(now -> carryOver(requested, now)).orElse(requested);
         statusLine.setText("Reading from the store …");
         Path known = repoRoot;
         long asOf = asOf();
@@ -2355,6 +2364,24 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
     /** A document's part of a preference key: its anchor's first UUID, never a nid. */
     private static String foldsKey(PublicId anchor) {
         return anchor.asUuidArray()[0].toString();
+    }
+
+    /**
+     * Carries what the card keeps of a document, its folds and its attribute settings, to the anchor
+     * it was read in again under when its file was given a document ID.
+     *
+     * @return the anchor it has now
+     */
+    private PublicId carryOver(PublicId before, PublicId now) {
+        for (String prefix : List.of(PREF_FOLDS, PREF_ATTRIBUTES)) {
+            String kept = preferences().get(prefix + foldsKey(before), null);
+            if (kept != null && preferences().get(prefix + foldsKey(now), null) == null) {
+                preferences().put(prefix + foldsKey(now), kept);
+                preferences().remove(prefix + foldsKey(before));
+            }
+        }
+        syncPreferences();
+        return now;
     }
 
     /** @return the Graph view, for automation and tests */
@@ -3301,6 +3328,127 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
     /** Export… of a document saved only in this knowledge base: to a file another knowledge base imports. */
     private final MenuItem keptExportItem = item("Export\u2026", "stampedDocumentExportKeptHere",
             "Write this document to a file that another knowledge base can import, with File \u203a Import Dataset\u2026", this::exportKeptHere);
+
+    /** Move to File…, offered for a document saved only in this knowledge base. */
+    private final MenuItem moveItem = item("Move to File\u2026", "stampedDocumentMoveToFile",
+            "Write this document into a file in a folder you choose, with a commit for each version at its time and by its author."
+                    + " From then on it is a document saved in that file", this::moveToFile);
+
+    /** Add Document ID, offered for a document saved in a file whose header names no document ID. */
+    private final MenuItem addIdItem = item("Add Document ID", "stampedDocumentAddDocumentId", DocumentIdentity.ADD_HELP, this::addDocumentId);
+
+    /**
+     * Writes {@code :document-id:} with a new identity at the end of the shown document's header, as
+     * a pending edit of the header, so Commit or Save records it as it does any edit; the document is
+     * then read again under the identity (decision 5 of {@code plan-2026-11-28-documents-kept-only-here},
+     * with KEC's rulings of 2026-11-29).
+     */
+    private void addDocumentId() {
+        if (shown == null) {
+            statusLine.setText("Choose a document first.");
+            return;
+        }
+        DocumentIdentity.Heading heading;
+        try {
+            heading = DocumentIdentity.withNewIdentity(shown.anchor());
+        } catch (SharedDocuments.Refused refused) {
+            statusLine.setText(refused.getMessage());
+            return;
+        }
+        saveEdit(heading.block(), heading.text(), "Added :" + DocumentIdentity.ATTRIBUTE + ": " + heading.identity()
+                + " to the header. " + (textRevision() ? "Save" : "Commit") + " records it, and from then on the document keeps its"
+                + " comments when its file is renamed or moved.");
+    }
+
+    /**
+     * Move to File…: asks where the document saved only in this knowledge base should go, and whether
+     * to make a folder without git a repository, then moves it there (decision 6 of
+     * {@code plan-2026-11-28-documents-kept-only-here}, settled by KEC on 2026-11-28).
+     */
+    private void moveToFile() {
+        if (shown == null) {
+            statusLine.setText("Choose a document first.");
+            return;
+        }
+        PublicId anchor = shown.anchor();
+        if (DocumentEditor.pending(anchor).isPresent()) {
+            statusLine.setText("Save or discard the edit first: the file holds the document as saved.");
+            return;
+        }
+        String title = DocumentScopes.name(anchor);
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle("Move " + title + " to a file");
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("AsciiDoc", "*.adoc"));
+        Path library = DocumentLibrary.root();
+        chooser.setInitialDirectory((library != null && Files.isDirectory(library) ? library : Path.of(System.getProperty("user.home"))).toFile());
+        chooser.setInitialFileName(GitDocumentMaterializer.recordedPath(anchor).orElse(KeptHereDocuments.fileName(title)));
+        File chosen = chooser.showSaveDialog(window());
+        if (chosen == null) {
+            return;
+        }
+        Path file = chosen.toPath();
+        if (!file.getFileName().toString().contains(".")) {
+            file = file.resolveSibling(file.getFileName() + ".adoc");
+        }
+        boolean makeRepository = false;
+        if (!ConversationFile.inRepository(file)) {
+            ButtonType make = new ButtonType("Make Repository", javafx.scene.control.ButtonBar.ButtonData.OK_DONE);
+            ButtonType without = new ButtonType("Save Without History", javafx.scene.control.ButtonBar.ButtonData.OTHER);
+            Alert ask = new Alert(Alert.AlertType.CONFIRMATION, "", make, without, ButtonType.CANCEL);
+            ask.initOwner(window());
+            ask.setTitle("Move to File");
+            ask.setHeaderText(file.getParent() + " is a folder without git.");
+            ask.setContentText("Make it a git repository, and each version of " + title + " is a commit at its time, by its author,"
+                    + " with its comments. Without git the file is one version, with no history.");
+            ask.getDialogPane().setId("stampedDocumentMoveRepositoryDialog");
+            DocumentSharing.showWhole(ask);
+            Optional<ButtonType> answer = ask.showAndWait();
+            if (answer.isEmpty() || answer.get() == ButtonType.CANCEL) {
+                return;
+            }
+            makeRepository = answer.get() == make;
+        }
+        moveTo(file, makeRepository);
+    }
+
+    /**
+     * Moves the shown document, saved only in this knowledge base, into a file, as Move to File… does
+     * once the person has chosen the file and answered whether to make a repository: for automation
+     * and tests, which cannot drive the chooser. Call on the JavaFX thread.
+     *
+     * @param file           the new file
+     * @param makeRepository whether to make a folder without git a repository first
+     */
+    public void moveTo(Path file, boolean makeRepository) {
+        if (shown == null) {
+            statusLine.setText("Choose a document first.");
+            return;
+        }
+        PublicId anchor = shown.anchor();
+        long person = editCoordinate().getAuthorNidForChanges();
+        statusLine.setText("Moving " + DocumentScopes.name(anchor) + " to " + file.getFileName() + " …");
+        CompletableFuture.supplyAsync(() -> uncheck(() -> MoveToFile.move(anchor, file, makeRepository, CommitAuthors.current(), person)))
+                .whenComplete((moved, failure) -> Platform.runLater(() -> {
+                    if (failure != null) {
+                        Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
+                        statusLine.setText(cause.getMessage());
+                        LOG.warn("Moving {} to {} failed", anchor.idString(), file, cause);
+                        return;
+                    }
+                    if (!moved.moved()) {
+                        statusLine.setText(moved.report());
+                        return;
+                    }
+                    DocumentNavigatorTray.keptChangedEverywhere();
+                    repositoryReport = moved.report();
+                    open(moved.file());
+                }));
+    }
+
+    /** Whether the shown document is read from a file in a folder without git, which Save records. */
+    private boolean textRevision() {
+        return shown != null && VertexMaterializer.textRevision(shown.commit());
+    }
 
     /** Moves the shown document, saved only in this knowledge base, to the Trash. */
     private void moveToTrash() {
@@ -4848,6 +4996,11 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
      */
     @Override
     public void saveEdit(StoredBlock block, String text) {
+        saveEdit(block, text, null);
+    }
+
+    /** As {@link #saveEdit(StoredBlock, String)}, with what to say once the document is read again. */
+    private void saveEdit(StoredBlock block, String text, String report) {
         PublicId anchor = shown.anchor();
         EditCoordinateRecord edit = editCoordinate();
         ViewCalculator view = view();
@@ -4883,7 +5036,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                     // only the file the block is in was written: the document's other files are as they were read
                     String changed = members.entrySet().stream().filter(file -> file.getValue().document().blocks().containsKey(block.nid()))
                             .map(Map.Entry::getKey).findFirst().orElse(null);
-                    open(anchor, null, null, changed);
+                    open(anchor, report, null, changed);
                     saved.wrote().ifPresent(wrote -> {
                         LOG.info("Block {} of {} saved: {}", block.nid(), anchor.idString(), wrote);
                         statusLine.setText(wrote);
@@ -5232,6 +5385,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         }
         String text = PendingEditBar.messageOr(typed, DocumentCommit.draftMessage(pending.path(), committed.lines(), pending.lines()));
         Map<String, String> authors = DocumentEditor.assistantsOwn(anchor) ? CommitAuthors.assistantsWorkNow() : Map.of();
+        dev.ikm.tinkar.terms.ConceptFacade person = dev.ikm.tinkar.terms.EntityProxy.Concept.make(editCoordinate().getAuthorNidForChanges());
         statusLine.setText("Writing and committing " + pending.path() + " …");
         pendingBar.setDisable(true);                               // one commit at a time: Enter twice is one commit
         CompletableFuture.supplyAsync(() -> {
@@ -5245,9 +5399,11 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                 }
                 GitDocumentMaterializer.materialize(root, file, true);
                 DocumentCommits.committed(new DocumentCommits.Committed(root, pending.path(), result.sha()));
+                String settled = describe(DocumentEditor.settle(anchor));
+                // a commit that gave the file a document ID: the document is read again under it (decision 5)
+                boolean named = !DocumentIdentity.readAgain(anchor, root, pending.path(), person).equals(anchor);
                 return new Committed(true, "Committed " + result.sha().substring(0, 7) + CommitAuthors.described(authors)
-                        + " (" + (sign ? "signed" : "unsigned") + "); "
-                        + describe(DocumentEditor.settle(anchor)));
+                        + " (" + (sign ? "signed" : "unsigned") + "); " + settled + (named ? " " + DocumentIdentity.KNOWN_BY_IT : ""));
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
@@ -5611,6 +5767,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             return;
         }
         pendingBar.setDisable(true);
+        dev.ikm.tinkar.terms.ConceptFacade person = dev.ikm.tinkar.terms.EntityProxy.Concept.make(editCoordinate().getAuthorNidForChanges());
         CompletableFuture.supplyAsync(() -> {
             List<String> said = new ArrayList<>();
             for (PublicId anchor : pending) {
@@ -5619,8 +5776,14 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                     continue;
                 }
                 Optional<Path> root = DocumentFiles.rootOf(anchor);
+                Optional<String> path = GitDocumentMaterializer.recordedPath(anchor);
                 said.add(root.isEmpty() ? new DocumentFiles.Saved(DocumentFiles.Outcome.NOTHING, null).report()
                         : uncheck(() -> DocumentFiles.save(anchor, root.get())).report());
+                // a save in a folder without git that gave the file a document ID: the document is read again under it (decision 5)
+                if (root.isPresent() && path.isPresent() && GitRepo.findRoot(root.get()).isEmpty()
+                        && !uncheck(() -> DocumentIdentity.readAgain(anchor, root.get(), path.get(), person)).equals(anchor)) {
+                    said.add(DocumentIdentity.KNOWN_BY_IT);
+                }
             }
             return String.join(" ", said);
         }).whenComplete((report, failure) -> Platform.runLater(() -> {

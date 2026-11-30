@@ -136,9 +136,14 @@ public final class KeptHereDocuments {
         }
         GitDocumentMaterializer.StoredDocument document = GitDocumentMaterializer.load(source)
                 .orElseThrow(() -> new Refused("The knowledge base holds no text of " + title + " to copy."));
-        List<GitDocumentMaterializer.StoredLine> lines = document.lines();
+        List<GitDocumentMaterializer.StoredLine> lines = new ArrayList<>(document.lines());
         if (lines.isEmpty()) {
             throw new Refused(title + " has no lines to copy.");
+        }
+        // the copy is a document of its own: the identity the file names is not the copy's
+        int named = DocumentIdentity.entryLine(lines.stream().map(GitDocumentMaterializer.StoredLine::text).toList());
+        if (named >= 0) {
+            lines.remove(named);
         }
         List<String> text = lines.stream().map(GitDocumentMaterializer.StoredLine::text).toList();
         String path = GitDocumentMaterializer.recordedPath(source).map(KeptHereDocuments::lastSegment).orElse(fileName(title));

@@ -30,8 +30,10 @@ Export…:: Writes the document from the knowledge base back into a working tree
 Print to PDF…:: Typesets the document, with the documents it includes, through your installed Typst.
 Materialize:: Writes the commits that the knowledge base lacks, of the shown file and of every file it includes.
 Rebuild from Git:: Drops the document from the knowledge base and materializes it again. Only documents saved in a file can be rebuilt; see xref:kinds-of-data.adoc[Kinds of data].
+Move to File…:: For a document saved only in this knowledge base: writes it into a file in a folder you choose, and from then on it is a document saved in that file. See _Documents saved only in this knowledge base_, below.
 Move to Trash:: For a document saved only in this knowledge base: puts it in Komet's Trash. See _Documents saved only in this knowledge base_, below.
 Start Git History:: For a document read from a folder without git: makes the folder a git repository, with the file as its first commit, and reads the document in again from git. Save or discard an edit first.
+Add Document ID:: Adds :document-id: to the file's header, so the document keeps its comments when the file is renamed or moved. See _A document's ID_, below.
 Remove Superseded Documents:: Deletes older copies of documents that were materialized again in the current form.
 Show history:: Lists the STAMPs of the selected lines, or of the whole document, in order.
 Go to page…:: Scrolls the Page layout to a page.
@@ -78,6 +80,27 @@ Save or discard an edit first, since the file holds the document as last saved.
 A knowledge base kept only in memory loses everything written to it when Komet quits, so neither command works there.
 Komet says why, and suggests saving the document in a folder instead.
 
+*More › Move to File…* writes the document into a file in a folder you choose.
+In a git repository, each version is a commit at its time and by its author: the lines a copy brought in, by who wrote them and when, then the version the document was made with, then each save.
+A version an assistant saved has the assistant as its author and you as its committer.
+Each comment, affirmation and refutation becomes an annotation commit, at its time and naming who made it, and one that was withdrawn is followed by its retraction.
+In a folder without git, Komet first offers to make the folder a repository.
+If you decline, the file holds the document as last saved, as one version, and a document with comments is not moved there, since such a file keeps none.
+The file's header names the document's ID, so the document read from the file is the same document, and opening the file anywhere it is later moved keeps it.
+The copy in this knowledge base is then removed, and the card shows the file.
+Save or discard an edit first, and choose a file that is not there yet.
+
+== A document's ID
+
+A document read from a file is known by the name of its folder and its path, so renaming or moving either makes it another document, without the comments written on it in the knowledge base.
+*More › Add Document ID* gives the document an ID of its own, which Komet makes at random, and writes it into the file's header as `:document-id:`.
+It is an edit of the header like any other: the bar counts it, and Commit or Save records it.
+From then on the document is known by its ID wherever the file is, in any folder of any name.
+Komet reads the ID from the file as last committed, or from the file itself in a folder without git, and never adds one on its own.
+A document saved only in this knowledge base has an ID already, which _Move to File…_ writes into its file.
+A shared document keeps the identity everyone who syncs has it by, so Add Document ID is not offered for one.
+Two files that name the same ID cannot both be opened: remove the `:document-id:` line from the copy.
+
 == Sharing
 
 *More › Share…* shares the document, and the documents it includes, with everyone who syncs this knowledge base.
@@ -100,7 +123,7 @@ A comment that another person made is in the shared copy and not in your file, s
 Neither is done while an edit is not committed, or while another shared document includes this one.
 
 The same gestures are on a file or a folder in the Documents tray.
-A document is known by the name of its repository's folder and its path, so a different file of the same name cannot be opened while the shared one is here: Komet says so, and renaming the folder makes it another document.
+A document is known by the name of its repository's folder and its path, unless its header names its ID, so a different file of the same name cannot be opened while the shared one is here: Komet says so, and renaming the folder makes it another document.
 
 == Reviewing and editing
 
