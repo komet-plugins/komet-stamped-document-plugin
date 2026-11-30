@@ -495,6 +495,8 @@ public final class GitDocumentMaterializer {
         private final Map<Path, GitRepo> repos = new LinkedHashMap<>();
         private final Map<Path, List<String>> paths = new HashMap<>();
         private final Map<Path, Map<Path, List<String>>> lines = new HashMap<>();
+        /** By tree, the committed AsciiDoc files whose header names an identity, read only when an include names one. */
+        private final Map<Path, Map<java.util.UUID, List<Path>>> declared = new HashMap<>();
         private List<Path> neighbours;
 
         Trees(Path root) {
@@ -548,6 +550,30 @@ public final class GitDocumentMaterializer {
             });
         }
 
+        /**
+         * The committed AsciiDoc files of a tree whose header names an identity with
+         * {@code :document-id:}, as the materializer reads it; the tree's files are read for it
+         * once, the first time an include names an identity.
+         */
+        List<Path> declaring(Path tree, java.util.UUID identity) {
+            Map<java.util.UUID, List<Path>> index = declared.computeIfAbsent(tree, t -> {
+                Map<java.util.UUID, List<Path>> found = new HashMap<>();
+                for (String path : committedPaths(t)) {
+                    if (!path.endsWith(".adoc") && !path.endsWith(".asciidoc")) {
+                        continue;
+                    }
+                    try {
+                        DocumentIdentity.declared(repo(t).headLines(Path.of(path)))
+                                .ifPresent(id -> found.computeIfAbsent(id, k -> new ArrayList<>()).add(Path.of(path)));
+                    } catch (IOException unreadable) {
+                        LOG.debug("Reading the header of {} in {} failed: {}", path, t, unreadable.getMessage());
+                    }
+                }
+                return found;
+            });
+            return index.getOrDefault(identity, List.of());
+        }
+
         /** A file's committed lines in a tree, or empty when HEAD there does not hold it. */
         Optional<List<String>> committedLines(Path tree, Path relative) {
             Map<Path, List<String>> cache = lines.computeIfAbsent(tree, t -> new HashMap<>());
@@ -581,6 +607,10 @@ public final class GitDocumentMaterializer {
         java.util.function.Predicate<Path> exists = candidate -> trees.committedLines(root, candidate).isPresent();
         java.util.function.Function<String, List<Path>> underRoots = rest -> IncludeResolver.endingWith(trees.committedPaths(root), rest);
         for (IncludeResolver.Resolution resolution : IncludeResolver.resolve(root, including, lines, exists, underRoots)) {
+            if (IncludeResolver.byIdentity(resolution.target())) {
+                followIdentity(trees, root, including, resolution, planned, unresolved);
+                continue;
+            }
             Path tree = root;
             Path target = resolution.resolved().orElse(null);
             String reason = resolution.reason();
@@ -608,20 +638,57 @@ public final class GitDocumentMaterializer {
                 unresolved.add(new Unresolved(including, resolution.line(), resolution.target(), reason));
                 continue;
             }
-            Path absolute = tree.resolve(target).normalize();
-            if (!trees.take(tree, absolute)) {
-                continue;                                        // already in this batch: a cycle, or named twice
+            plan(trees, tree, target, including, resolution, planned, unresolved);
+        }
+    }
+
+    /**
+     * Follows an include that names a document by its identity (decision 9 of
+     * {@code plan-2026-11-28-documents-kept-only-here}): the committed file whose header names it,
+     * in this tree or, when none here does, the first tree beside it that holds one. A document
+     * saved only in the knowledge base has no file to write, and the card finds it in the store,
+     * so an identity no file names is passed over; two files that name one are reported.
+     */
+    private static void followIdentity(Trees trees, Path root, Path including, IncludeResolver.Resolution resolution,
+                                       List<Path> planned, List<Unresolved> unresolved) {
+        Optional<java.util.UUID> identity = resolution.identity();
+        if (identity.isEmpty()) {
+            unresolved.add(new Unresolved(including, resolution.line(), resolution.target(), resolution.reason()));
+            return;
+        }
+        List<Path> candidates = new ArrayList<>(List.of(root));
+        candidates.addAll(trees.neighbours());
+        for (Path tree : candidates) {
+            List<Path> found = trees.declaring(tree, identity.get());
+            if (found.size() > 1) {
+                unresolved.add(new Unresolved(including, resolution.line(), resolution.target(), "more than one file of "
+                        + tree.getFileName() + " names document ID " + identity.get() + ": "
+                        + String.join(", ", found.stream().map(Path::toString).toList())));
+                return;
             }
-            String name = target.getFileName().toString();
-            if (!name.endsWith(".adoc") && !name.endsWith(".asciidoc")) {
-                unresolved.add(new Unresolved(including, resolution.line(), resolution.target(), "not an AsciiDoc file"));
-                continue;
+            if (found.size() == 1) {
+                plan(trees, tree, found.getFirst(), including, resolution, planned, unresolved);
+                return;
             }
-            List<String> targetLines = trees.committedLines(tree, target).orElseThrow();
-            planned.add(absolute);
-            if (!IncludeResolver.includes(targetLines).isEmpty()) {
-                follow(trees, tree, target, targetLines, planned, unresolved);
-            }
+        }
+    }
+
+    /** Takes a file an include resolved to into the plan, and follows its own includes. */
+    private static void plan(Trees trees, Path tree, Path target, Path including, IncludeResolver.Resolution resolution,
+                             List<Path> planned, List<Unresolved> unresolved) {
+        Path absolute = tree.resolve(target).normalize();
+        if (!trees.take(tree, absolute)) {
+            return;                                              // already in this batch: a cycle, or named twice
+        }
+        String name = target.getFileName().toString();
+        if (!name.endsWith(".adoc") && !name.endsWith(".asciidoc")) {
+            unresolved.add(new Unresolved(including, resolution.line(), resolution.target(), "not an AsciiDoc file"));
+            return;
+        }
+        List<String> targetLines = trees.committedLines(tree, target).orElseThrow();
+        planned.add(absolute);
+        if (!IncludeResolver.includes(targetLines).isEmpty()) {
+            follow(trees, tree, target, targetLines, planned, unresolved);
         }
     }
 

@@ -216,8 +216,32 @@ public final class SharedDocuments {
             return trees.isEmpty() ? byPath.getOrDefault(wanted, List.of()).stream().filter(other -> !PublicId.equals(other, anchor))
                     .findFirst().flatMap(GitDocumentMaterializer::load) : Optional.empty();
         };
-        return DocumentAssembly.of(host.get(), path.get(), store, rest -> IncludeResolver.endingWith(byPath.keySet(), rest)).members().stream()
+        // an include that names a document by its identity takes that document along too, however it is kept (#1313)
+        return DocumentAssembly.of(host.get(), path.get(), store, rest -> IncludeResolver.endingWith(byPath.keySet(), rest), List.of(),
+                        DocumentIdentity.storeLookup())
+                .members().stream()
                 .map(member -> member.document().anchor()).filter(member -> !PublicId.equals(member, anchor)).distinct().toList();
+    }
+
+    /**
+     * Refuses to share documents that would take along one saved only in this knowledge base: a
+     * document includes it by its identity (decision 9 of {@code plan-2026-11-28-documents-kept-only-here}),
+     * and decision 10 keeps such a document unshared. Asked before the person is asked to confirm.
+     *
+     * @param all the documents a share takes, as {@link #withThoseItRefersTo} finds them
+     */
+    static void requireNoneSavedHereOnly(Collection<PublicId> all) {
+        for (PublicId kept : all) {
+            if (!keptHereOnly(kept)) {
+                continue;
+            }
+            Optional<PublicId> includer = all.stream().filter(other -> !PublicId.equals(other, kept)
+                    && includedBy(other).stream().anyMatch(included -> PublicId.equals(included, kept))).findFirst();
+            if (includer.isPresent()) {
+                throw new Refused(DocumentScopes.name(includer.get()) + " includes " + DocumentScopes.name(kept) + ", which is saved only in this"
+                        + " knowledge base and is not shared. Move it to a file first, with More › Move to File…, or take the include out.");
+            }
+        }
     }
 
     /** Refuses when a shared document outside the given ones includes one of them: it would be left with a hole. */
@@ -258,6 +282,7 @@ public final class SharedDocuments {
         if (all.isEmpty()) {
             throw new Refused(named(anchors) + (anchors.size() == 1 ? " is" : " are") + " shared already.");
         }
+        requireNoneSavedHereOnly(all);
         for (PublicId anchor : all) {
             requireSettled(anchor);
             if (EntityBoundaries.kindOf(EntityService.get().nidForPublicId(anchor)) != DataKind.FILE) {

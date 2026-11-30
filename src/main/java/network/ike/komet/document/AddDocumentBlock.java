@@ -89,7 +89,7 @@ public final class AddDocumentBlock implements KometAction {
             return KometActionResult.refused(input, "Adding a block takes two fields: the new block's kind and its text.");
         }
         Optional<Block.Kind> kind = AsciiDocModelTerms.kindOf(kindConcept.publicId());
-        if (kind.isEmpty() || !DocumentEditor.isLeafKind(kind.get())) {
+        if (kind.isEmpty() || !DocumentEditor.insertable(kind.get(), text)) {
             return KometActionResult.refused(input, "A new block is " + DocumentEditor.LEAF_KINDS + ".");
         }
         try {
@@ -129,6 +129,7 @@ public final class AddDocumentBlock implements KometAction {
             case OPEN -> "a structured block";
             case ADMONITION -> "an admonition";
             case IMAGE -> "an image";
+            case OPAQUE -> "an include line";
             default -> "a " + kind.get().name().toLowerCase();
         };
         return KometActionResult.completed(input, written.get().stamp(), what + " of "

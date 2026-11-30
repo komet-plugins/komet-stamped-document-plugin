@@ -16,6 +16,8 @@
 package network.ike.komet.document;
 
 import design.knowledge.stamp.adoc.dialect.Block;
+import design.knowledge.stamp.adoc.dialect.Reference;
+import dev.ikm.tinkar.common.id.PublicId;
 import network.ike.komet.document.GitDocumentMaterializer.StoredBlock;
 import network.ike.komet.document.GitDocumentMaterializer.StoredDocument;
 import network.ike.komet.document.GitDocumentMaterializer.StoredLine;
@@ -32,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Function;
 
 /**
@@ -64,6 +67,15 @@ import java.util.function.Function;
  * member's lines read as, with the lines a conditional leaves out gone and the directives with
  * them, is {@link #read(Member)}, which is what the Reading view, the pages and the PDF show. An
  * include that a conditional leaves out is not followed.
+ *
+ * <p>An include may name a document by its identity instead of a path,
+ * {@code include::k:uuid=<id>[title="…"]} (IKE-Network/ike-issues#1313, decision 9): the store's
+ * document of that identity is shown in place, a document saved only in the knowledge base or a
+ * file whose header names it, wherever the file is. Such a document saved only in the knowledge
+ * base has no path; its member is known by {@code k:uuid=<id>} and named by its title. A document
+ * with no recorded path, as one saved only in the knowledge base is, has no folder for a path to
+ * name either, so an include in it that names a path stays a line, and one that names an
+ * identity is followed.
  *
  * <p>Resolution follows the materializer ({@link IncludeResolver}): the text's own attribute
  * entries, the AsciiDoc roots the caller lists, then the including file's directory, against
@@ -125,10 +137,51 @@ public final class DocumentAssembly {
             return System.identityHashCode(this);
         }
 
-        /** @return the file name of the path */
+        /** @return the file name of the path, or the title of a document saved only in the knowledge base */
         public String fileName() {
+            if (savedHereOnly()) {
+                return label();
+            }
             int slash = path.lastIndexOf('/');
             return slash < 0 ? path : path.substring(slash + 1);
+        }
+
+        /**
+         * @return whether this is a document saved only in the knowledge base, included by its
+         *         identity: it has no path, and is known by {@code k:uuid=<id>}
+         */
+        public boolean savedHereOnly() {
+            return path.startsWith(IncludeResolver.BY_IDENTITY);
+        }
+
+        /** @return what a person reads as the member's name: its path, or for a document saved only in the knowledge base, its title */
+        public String label() {
+            if (!savedHereOnly()) {
+                return path;
+            }
+            String title = document.root() == null ? "" : document.root().title();
+            return title == null || title.isBlank() ? "Document" : title.strip();
+        }
+    }
+
+    /**
+     * A document an include names by its identity, as the store holds it.
+     *
+     * @param document the document, or {@code null} when the store holds it but it is not to be shown
+     * @param path     its recorded path, repository-relative with forward slashes; empty for a
+     *                 document saved only in the knowledge base
+     * @param absent   why a document the store holds is not shown, as the include line's note; empty when it is shown
+     */
+    public record Identified(StoredDocument document, String path, String absent) {
+
+        /** A document to show. */
+        public static Identified of(StoredDocument document, String path) {
+            return new Identified(document, path == null ? "" : path, "");
+        }
+
+        /** A document the store holds that is not shown, and why. */
+        public static Identified absent(String why) {
+            return new Identified(null, "", why);
         }
     }
 
@@ -204,20 +257,24 @@ public final class DocumentAssembly {
     private final Map<Member, DocumentReading> readings = new IdentityHashMap<>();
     private final Function<String, Optional<StoredDocument>> store;
     private final Function<String, List<Path>> underRoots;
+    /** A lookup of the store's documents by identity, for includes that name one. */
+    private final Function<UUID, Optional<Identified>> byIdentity;
     /** The attribute names a reader set, entered before the host's first line. */
     private final List<String> set;
     private final Map<String, Optional<StoredDocument>> looked = new HashMap<>();
+    private final Map<UUID, Optional<Identified>> lookedById = new HashMap<>();
 
     private DocumentAssembly(StoredDocument host, String hostPath, Function<String, Optional<StoredDocument>> store,
                              Function<String, List<Path>> underRoots) {
-        this(host, hostPath, store, underRoots, List.of());
+        this(host, hostPath, store, underRoots, List.of(), id -> Optional.empty());
     }
 
     /** An assembly read with attributes a reader set: each is entered before the host's first line, as an attribute given to AsciiDoc on its command line is. */
     private DocumentAssembly(StoredDocument host, String hostPath, Function<String, Optional<StoredDocument>> store,
-                             Function<String, List<Path>> underRoots, List<String> set) {
+                             Function<String, List<Path>> underRoots, List<String> set, Function<UUID, Optional<Identified>> byIdentity) {
         this.store = store;
         this.underRoots = underRoots;
+        this.byIdentity = byIdentity;
         this.set = List.copyOf(set);
         for (String name : this.set) {
             attributes.line(":" + name + ":");
@@ -272,7 +329,25 @@ public final class DocumentAssembly {
      */
     public static DocumentAssembly of(StoredDocument host, String hostPath, Function<String, Optional<StoredDocument>> store,
                                       Function<String, List<Path>> underRoots, List<String> set) {
-        return new DocumentAssembly(host, hostPath, store, underRoots, set);
+        return new DocumentAssembly(host, hostPath, store, underRoots, set, id -> Optional.empty());
+    }
+
+    /**
+     * The assembly of a host document whose includes may also name documents by their identity,
+     * {@code include::k:uuid=<id>[…]} (decision 9 of {@code plan-2026-11-28-documents-kept-only-here}).
+     *
+     * @param host       the host document
+     * @param hostPath   the host's repository-relative path; {@code null} or empty for a document saved only in
+     *                   the knowledge base, whose includes by path then stay lines
+     * @param store      a lookup of the store's documents by repository-relative path (forward slashes)
+     * @param underRoots the recorded paths under the AsciiDoc roots, as {@link #of(StoredDocument, String, Function, Function)} takes them
+     * @param set        the attribute names set, each with no value
+     * @param byIdentity a lookup of the store's documents by identity
+     * @return the assembly
+     */
+    public static DocumentAssembly of(StoredDocument host, String hostPath, Function<String, Optional<StoredDocument>> store,
+                                      Function<String, List<Path>> underRoots, List<String> set, Function<UUID, Optional<Identified>> byIdentity) {
+        return new DocumentAssembly(host, hostPath, store, underRoots, set, byIdentity);
     }
 
     /** @return the attribute names a reader set for this assembly, none when it is read as written */
@@ -291,6 +366,7 @@ public final class DocumentAssembly {
         return new DocumentAssembly(document, path, p -> Optional.empty(), rest -> List.of());
     }
 
+
     /** Appends the lines a member shows in surface order, each resolved include line followed by its child's. */
     private void flatten(Member member) {
         members.add(member);
@@ -308,11 +384,19 @@ public final class DocumentAssembly {
         Map<Long, Include> followed = new HashMap<>();
         includesByPlace.put(member, followed);
         Map<Integer, IncludeResolver.Resolution> byLine = new HashMap<>();
-        if (!member.path().isEmpty()) {
-            List<String> texts = document.lines().stream().map(StoredLine::text).toList();
-            if (!IncludeResolver.includes(texts).isEmpty()) {
+        List<String> texts = document.lines().stream().map(StoredLine::text).toList();
+        List<Reference> found = IncludeResolver.includes(texts);
+        if (!found.isEmpty()) {
+            if (!member.path().isEmpty() && !member.savedHereOnly()) {
                 for (IncludeResolver.Resolution r : IncludeResolver.resolve(RESOLUTION_ROOT, Path.of(member.path()), texts, this::stored, underRoots)) {
                     byLine.put(r.line(), r);
+                }
+            } else {
+                // no folder: an include by identity is followed, and one by path stays a line, as it always has
+                for (Reference include : found) {
+                    if (IncludeResolver.byIdentity(include.target())) {
+                        byLine.put(include.line(), new IncludeResolver.Resolution(include, Optional.empty(), IncludeResolver.reasonFor(include.target())));
+                    }
                 }
             }
         }
@@ -455,6 +539,11 @@ public final class DocumentAssembly {
 
     /** Where one include leads: a child flowed in place, or a line with a note. */
     private Include follow(Member member, StoredLine line, IncludeResolver.Resolution resolution) {
+        if (IncludeResolver.byIdentity(resolution.target())) {
+            Optional<UUID> identity = resolution.identity();
+            return identity.isPresent() ? followIdentity(member, line, resolution, identity.get())
+                    : new Include(member, line, resolution.target(), null, "not resolved: " + resolution.reason());
+        }
         if (resolution.resolved().isEmpty()) {
             // The resolver names what it tried against the store; that is the note, not the attribute arithmetic behind it.
             String reason = resolution.reason();
@@ -473,16 +562,57 @@ public final class DocumentAssembly {
         if (child.isEmpty()) {
             return new Include(member, line, resolution.target(), null, "not in the store: " + path);
         }
+        return shown(member, line, resolution, child.get(), path);
+    }
+
+    /**
+     * Where an include that names a document by its identity leads: the store's document of that
+     * identity in place, whichever way it is kept, or a line that says it is not here.
+     */
+    private Include followIdentity(Member member, StoredLine line, IncludeResolver.Resolution resolution, UUID identity) {
+        Optional<Identified> found = lookedById.computeIfAbsent(identity, byIdentity);
+        if (found.isEmpty()) {
+            return new Include(member, line, resolution.target(), null, "no document with ID " + identity + " is in this knowledge base");
+        }
+        if (found.get().document() == null) {
+            return new Include(member, line, resolution.target(), null, found.get().absent());
+        }
+        StoredDocument child = found.get().document();
+        String path = found.get().path().isEmpty() ? IncludeResolver.BY_IDENTITY + identity : found.get().path();
+        for (Member within = member; within != null; within = within.includedBy()) {
+            if (within.path().equals(path) || same(within.document().anchor(), child.anchor())) {
+                String named = found.get().path().isEmpty() ? new Member(child, path, 0, null).label() : path;
+                return new Include(member, line, resolution.target(), null, "a cycle: " + named + " is already being shown here, and would include itself");
+            }
+        }
+        return shown(member, line, resolution, child, path);
+    }
+
+    /** Whether two anchors name one document; a document with no anchor is no other document. */
+    private static boolean same(PublicId a, PublicId b) {
+        return a != null && b != null && PublicId.equals(a, b);
+    }
+
+    /** An include that resolved to a stored document: the whole document, or the regions its tags name. */
+    private Include shown(Member member, StoredLine line, IncludeResolver.Resolution resolution, StoredDocument found, String path) {
+        Optional<StoredDocument> child = Optional.of(found);
+        String named = path.startsWith(IncludeResolver.BY_IDENTITY) ? new Member(found, path, 0, null).label() : path;
+        for (Member within = member; within != null; within = within.includedBy()) {
+            if (same(within.document().anchor(), found.anchor())) {
+                // the same document reached another way, by its path and by its identity
+                return new Include(member, line, resolution.target(), null, "a cycle: " + named + " is already being shown here, and would include itself");
+            }
+        }
         Optional<IncludeTags> tags = IncludeTags.of(resolution.reference().text());
         if (tags.isEmpty()) {
             return new Include(member, line, resolution.target(), new Member(child.get(), path, member.depth() + 1, member), "");
         }
         // a region is a run of the child's stored lines: the same lines the whole file shows, and no copy of them
         IncludeTags.Region region = tags.get().select(child.get().lines().stream().map(StoredLine::text).toList());
-        String missing = region.missing().isEmpty() ? "" : "no tag " + String.join(", ", region.missing()) + " in " + path;
+        String missing = region.missing().isEmpty() ? "" : "no tag " + String.join(", ", region.missing()) + " in " + named;
         if (region.shown().isEmpty()) {
             return new Include(member, line, resolution.target(), null,
-                    missing.isEmpty() ? "no line of " + path + " is under " + tags.get().written() : missing);
+                    missing.isEmpty() ? "no line of " + named + " is under " + tags.get().written() : missing);
         }
         Set<Long> kept = new HashSet<>();
         for (int index : region.shown()) {

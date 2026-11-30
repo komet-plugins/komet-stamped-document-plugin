@@ -1521,12 +1521,12 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             return;
         }
         String commit = member.document().commit();
-        String file = member.path().isEmpty() ? documents.getValue() : member.path();
+        String file = member.path().isEmpty() ? documents.getValue() : member.savedHereOnly() ? member.label() : member.path();
         if (file == null) {
             return;                                                // no document chosen: the card was emptied
         }
         // The file's name alone: its whole path is in the Repository title, and here it squeezed the line into a thin column.
-        String name = Path.of(file).getFileName().toString();
+        String name = member.savedHereOnly() ? file : Path.of(file).getFileName().toString();
         String shortSha = commit.substring(0, Math.min(7, commit.length()));
         footerSha = commit;
         Optional<StampEntity<?>> stamp = GitDocumentMaterializer.commitStamp(member.document().anchor(), commit);
@@ -1732,19 +1732,21 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
      * then of its neighbours, each listed once with one git call, and never against a listing of
      * the whole store while a tree is known.
      */
-    private static Opened read(PublicId anchor, Path root, long asOf, List<String> set) {
-        return read(anchor, root, asOf, set, Map.of(), null);
+    private static Opened read(PublicId anchor, Path root, long asOf, List<String> set, long personNid) {
+        return read(anchor, root, asOf, set, Map.of(), null, personNid);
     }
 
     /**
-     * As {@link #read(PublicId, Path, long, List)}, for a document already read whose files are
+     * As {@link #read(PublicId, Path, long, List, long)}, for a document already read whose files are
      * known to be as they were but for one: the others are taken as they were read, and only the
      * one that changed is read from the store.
      *
      * @param asRead   the files as last read, by path; empty to read every file
-     * @param hostPath the host's path among them, or null to read the host
+     * @param hostPath  the host's path among them, or null to read the host
+     * @param personNid the person Komet opens as, who reads in a file without git that an include names by its ID
      */
-    private static Opened read(PublicId anchor, Path root, long asOf, List<String> set, Map<String, Loaded> asRead, String hostPath) {
+    private static Opened read(PublicId anchor, Path root, long asOf, List<String> set, Map<String, Loaded> asRead, String hostPath,
+                               long personNid) {
         Optional<Loaded> host = hostPath != null && asRead.containsKey(hostPath) ? Optional.of(asRead.get(hostPath)) : Loaded.read(anchor, root, true, asOf);
         if (host.isEmpty()) {
             if (asOf == Long.MAX_VALUE) {
@@ -1825,7 +1827,24 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             }
             return List.of();
         };
-        DocumentAssembly assembly = DocumentAssembly.of(host.get().document(), host.get().path(), store, underRoots, set);
+        // an include that names a document by its identity: the store's document of that identity, whichever way it is kept (#1313)
+        // as of now, a file of the library that names the identity is read in when the store does not hold it yet
+        java.util.function.Function<UUID, Optional<DocumentAssembly.Identified>> byIdentity = identity -> (asOf == Long.MAX_VALUE
+                ? DocumentIdentity.readIn(identity, personNid) : DocumentIdentity.found(identity)).flatMap(found -> {
+            if (!found.absent().isEmpty()) {
+                return Optional.of(DocumentAssembly.Identified.absent(found.absent()));
+            }
+            String key = found.path().isEmpty() ? IncludeResolver.BY_IDENTITY + identity : found.path();
+            Loaded known = loaded.get(key);
+            if (known != null) {
+                return Optional.of(DocumentAssembly.Identified.of(known.document(), found.path()));
+            }
+            Optional<Loaded> read = Loaded.read(found.anchor(), found.path().isEmpty() ? null : DocumentFiles.rootOf(found.anchor()).orElse(null),
+                    false, asOf);
+            read.ifPresent(l -> loaded.put(key, l));
+            return read.map(l -> DocumentAssembly.Identified.of(l.document(), found.path()));
+        });
+        DocumentAssembly assembly = DocumentAssembly.of(host.get().document(), host.get().path(), store, underRoots, set, byIdentity);
         Map<String, Loaded> members = new LinkedHashMap<>();
         members.put(assembly.host().path(), host.get());
         for (DocumentAssembly.Member child : assembly.children()) {
@@ -1880,7 +1899,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             if (changed == null && asOf == Long.MAX_VALUE) {
                 saved.set(readSavedChanges(anchor, tree, edit));
             }
-            Opened read = read(anchor, tree, asOf, set, java.util.Objects.equals(tree, known) ? asRead : Map.of(), host);
+            Opened read = read(anchor, tree, asOf, set, java.util.Objects.equals(tree, known) ? asRead : Map.of(), host, edit.getAuthorNidForChanges());
             readAt[0] = System.nanoTime();
             return read;
         }).whenComplete((loaded, failure) -> Platform.runLater(() -> {
@@ -4721,7 +4740,8 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
     /** Brings the shown document and the documents it includes to HEAD, and reads them again. */
     private CompletableFuture<Void> followBranch(Path root, String report) {
         PublicId hostAnchor = shown.anchor();
-        List<DocumentBranch.Member> followed = members.values().stream().filter(l -> l.path() != null)
+        List<DocumentBranch.Member> followed = members.values().stream()
+                .filter(l -> l.path() != null && !SharedDocuments.keptHereOnly(l.document().anchor()))   // one saved only here has no file to follow
                 .map(l -> new DocumentBranch.Member(l.document().anchor(), l.path())).toList();
         statusLine.setText(report + " Reading the branch into the knowledge base …");
         CompletableFuture<Void> done = new CompletableFuture<>();
@@ -5069,6 +5089,60 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                 insertion.opensForEditing() ? () -> editBlockAfter(anchor, afterNid) : null);
     }
 
+    /**
+     * Insert › Include Document… (decision 9 of {@code plan-2026-11-28-documents-kept-only-here}):
+     * lists the documents an include can name by their identity, those saved only in this
+     * knowledge base and files whose header names {@code :document-id:}, and inserts the include
+     * line of the one chosen after the selected block.
+     */
+    @Override
+    public void includeDocument() {
+        if (shown == null) {
+            statusLine.setText("Choose a document first.");
+            return;
+        }
+        if (surface.selectedEditableBlock().isEmpty() && !surface.titleAlone()) {
+            statusLine.setText("Select a line of a paragraph or listing; the include line goes after its block.");
+            return;
+        }
+        PublicId host = shown.anchor();
+        statusLine.setText("Listing the documents that have an ID …");
+        CompletableFuture.supplyAsync(() -> DocumentIdentity.includable(host)).whenComplete((found, failure) -> Platform.runLater(() -> {
+            if (failure != null) {
+                statusLine.setText("Could not list the documents: " + failure.getMessage());
+                return;
+            }
+            if (shown == null || !PublicId.equals(shown.anchor(), host)) {
+                return;                                                // another document was opened meanwhile
+            }
+            if (found.isEmpty()) {
+                statusLine.setText("No other document has an ID to be included by. A document saved only in this knowledge base has one,"
+                        + " and a file gets one with More › Add Document ID; a file without one is included by its path.");
+                return;
+            }
+            ChoiceDialog<DocumentIdentity.Includable> dialog = new ChoiceDialog<>(found.getFirst(), found);
+            dialog.setTitle("Include Document");
+            dialog.setHeaderText("Include a document by its ID, after the selected block.");
+            dialog.setContentText("Document:");
+            dialog.getDialogPane().setId("stampedDocumentIncludeDocumentDialog");
+            dialog.initOwner(window());
+            statusLine.setText("");
+            dialog.showAndWait().ifPresent(chosen -> includeDocument(chosen.identity(), chosen.title()));
+        }));
+    }
+
+    /**
+     * Inserts an include line that names a document by its identity after the selected block, as
+     * the person's pending edit.
+     *
+     * @param identity the document's identity
+     * @param title    its title, which the line carries for a render outside Komet
+     */
+    public void includeDocument(UUID identity, String title) {
+        insertAfterSelection(new DocumentInserts.Insertion("stampedDocumentInsertIncludeDocument", "Include line", Block.Kind.OPAQUE,
+                IncludeResolver.includeLine(identity, title) + "\n", false));
+    }
+
     /** Opens the block that now follows one for editing: the block Insert added, once the document is read again. */
     private void editBlockAfter(PublicId anchor, long after) {
         Optional<GitDocumentMaterializer.StoredDocument> document = GitDocumentMaterializer.load(anchor, true);
@@ -5359,9 +5433,16 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         }
         // The member whose edit is pending: the host, or a child edited in place; one commit per member.
         PublicId hostAnchor = shown.anchor();
-        PublicId anchor = members.values().stream().filter(Loaded::pending).map(l -> l.document().anchor()).findFirst().orElse(hostAnchor);
+        // a file's edit first: a document saved only here, which a file includes, has no git to commit to
+        List<PublicId> edited = members.values().stream().filter(Loaded::pending).map(l -> l.document().anchor()).toList();
+        PublicId anchor = edited.stream().filter(a -> !SharedDocuments.keptHereOnly(a)).findFirst()
+                .orElse(edited.isEmpty() ? hostAnchor : edited.getFirst());
         if (DocumentEditor.pending(anchor).isEmpty()) {
             statusLine.setText("Nothing to commit: no edit of this document is pending in Komet.");
+            return;
+        }
+        if (SharedDocuments.keptHereOnly(anchor)) {
+            savePending();                                         // only documents saved here are edited: Save is their record
             return;
         }
         if (VertexMaterializer.textRevision(GitDocumentExporter.export(anchor, false).map(GitDocumentExporter.Exported::commit).orElse(""))) {

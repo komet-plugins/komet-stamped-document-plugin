@@ -330,7 +330,7 @@ public final class DocumentGraph {
         if (member.path().isEmpty()) {
             return "";
         }
-        return member.tags().isEmpty() ? member.path() : member.path() + " · " + member.tags();
+        return member.tags().isEmpty() ? member.label() : member.label() + " · " + member.tags();
     }
 
     /** Whether a showing reads its file from its first line: only there do the lines retired before the first stand. */

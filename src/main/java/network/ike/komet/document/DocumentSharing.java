@@ -184,6 +184,9 @@ public final class DocumentSharing {
         CompletableFuture.supplyAsync(() -> {
             List<PublicId> all = gesture == Gesture.SHARE ? SharedDocuments.withThoseItRefersTo(anchors).stream()
                     .filter(anchor -> !SharedDocuments.shared(anchor)).toList() : anchors;
+            if (gesture == Gesture.SHARE) {
+                SharedDocuments.requireNoneSavedHereOnly(all);          // said before asking, not after
+            }
             return new Asked(all, all.stream().map(DocumentScopes::name).toList(),
                     all.stream().anyMatch(SharedDocuments::shared), all.stream().anyMatch(anchor -> DocumentFiles.rootOf(anchor).isPresent()),
                     SharedDocuments.commentsInNoFile(all));

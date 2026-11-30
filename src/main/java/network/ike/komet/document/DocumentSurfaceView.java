@@ -152,6 +152,9 @@ public final class DocumentSurfaceView {
         /** Inserts a new block after the block the selection starts in, as the person's pending edit, and opens it for editing when the entry says so. */
         default void insertAfterSelection(DocumentInserts.Insertion insertion) { }
 
+        /** Insert › Include Document…: asks which document, then inserts an include line that names it by its identity. */
+        default void includeDocument() { }
+
         /** Print to PDF, as the card's menu offers it. */
         default void printPdf() { }
 
@@ -1500,7 +1503,7 @@ public final class DocumentSurfaceView {
             // every line of a ledger is one unwrapped row of the one font, so how tall a chunk stands is known before it is built
             double room = chunk.size() * ledgerPitch() + ledgerChrome;
             if (previous != null && previous != member) {
-                Label path = new Label((member.host() || member.depth() < previous.depth() ? "↩ " : "↳ ") + member.path()
+                Label path = new Label((member.host() || member.depth() < previous.depth() ? "↩ " : "↳ ") + member.label()
                         + (member.tags().isEmpty() ? "" : " · " + member.tags()));
                 path.setFont(Font.font("Menlo", 11));
                 path.setStyle("-fx-text-fill: #5f6b7a;");
@@ -3831,7 +3834,7 @@ public final class DocumentSurfaceView {
                 if (target.size() > before && !print && target.get(before).holder.getChildren().stream()
                         .noneMatch(n -> n.getStyleClass().contains("stamped-document-member-path"))) {     // an area kept from the last reading has it
                     // the file, the region of it this include shows, and any tag the include names that the file does not have
-                    Label path = new Label("↳ " + child.path() + (child.tags().isEmpty() ? "" : " · " + child.tags())
+                    Label path = new Label("↳ " + child.label() + (child.tags().isEmpty() ? "" : " · " + child.tags())
                             + (part.include().note().isEmpty() ? "" : " — " + part.include().note()));
                     path.setFont(Font.font("Menlo", 11));
                     path.setStyle("-fx-text-fill: #5f6b7a;");
@@ -6731,6 +6734,10 @@ public final class DocumentSurfaceView {
             admonitions.getItems().add(insertItem(insertion));
         }
         insertMenu.getItems().add(admonitions);
+        MenuItem include = new MenuItem("Include Document…");
+        include.setId("stampedDocumentInsertIncludeDocument");
+        include.setOnAction(e -> host.includeDocument());
+        insertMenu.getItems().add(include);
         StructuredBlockKind.Context context = new StructuredBlockKind.Context(host.view(), host.viewProperties(), blocks, st.base(), null);
         List<MenuItem> ours = new ArrayList<>();
         for (StructuredBlockKind kind : StructuredBlocks.kinds()) {

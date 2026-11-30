@@ -233,13 +233,30 @@ public final class DocumentEditor {
                 || kind == Block.Kind.ADMONITION || kind == Block.Kind.IMAGE || kind == Block.Kind.OPEN;
     }
 
-    /** What {@link #isLeafKind} allows, for a refusal's sentence. */
-    public static final String LEAF_KINDS = "a paragraph, a listing, a literal, an admonition, an image or a structured open block";
+    /**
+     * Whether a new block may be of this kind and text: a leaf kind, or an include line by itself,
+     * which the parser reads as an opaque block (<em>Insert › Include Document…</em>, decision 9
+     * of {@code plan-2026-11-28-documents-kept-only-here}).
+     *
+     * @param kind the new block's kind
+     * @param text its text
+     * @return whether a new block may be it
+     */
+    public static boolean insertable(Block.Kind kind, String text) {
+        if (isLeafKind(kind)) {
+            return true;
+        }
+        String t = text == null ? "" : text.strip();
+        return kind == Block.Kind.OPAQUE && t.startsWith("include::") && t.lines().count() == 1;
+    }
+
+    /** What {@link #insertable} allows, for a refusal's sentence. */
+    public static final String LEAF_KINDS = "a paragraph, a listing, a literal, an admonition, an image, a structured open block or an include line";
 
     private static Edit addBlock(PublicId anchor, long after, Block.Kind kind, String text, long authorNid, long pathNid) {
         DocumentVocabulary.requirePresent();
         StructuredBlockKind.Source source = StructuredBlockKind.Source.of(text == null ? "" : text);
-        if (!isLeafKind(kind) || (kind == Block.Kind.OPEN && !structuredOpen(kind, source.parameters()))) {
+        if (!insertable(kind, text) || (kind == Block.Kind.OPEN && !structuredOpen(kind, source.parameters()))) {
             throw new IllegalArgumentException("A new block is " + LEAF_KINDS + ", not a plain " + kind.name().toLowerCase());
         }
         List<String> newLines = text == null ? List.of() : text.lines().toList();
@@ -248,7 +265,7 @@ public final class DocumentEditor {
         }
         GitDocumentMaterializer.StoredDocument document = GitDocumentMaterializer.load(anchor, true)
                 .orElseThrow(() -> new IllegalArgumentException("The store holds no document " + anchor.idString()));
-        Leaf leaf = leaf(document, after);
+        Leaf leaf = insertionPlace(document, after);
         List<String> file = document.lines().stream().map(GitDocumentMaterializer.StoredLine::text).toList();
         int at = leaf.end() + 1;                                 // the new lines go after the block's last line
         List<String> inserted = new ArrayList<>();
@@ -500,6 +517,33 @@ public final class DocumentEditor {
             }
         }
         return new Leaf(stored, lines, start, start + lines.size() - 1);
+    }
+
+    /**
+     * Where a new block goes after a block: after its lines, or, after the document's title when
+     * the document holds blocks, after its header, so the new block is the first under the title.
+     * A document whose blocks are all include lines has no other block to insert after (decision 9
+     * of {@code plan-2026-11-28-documents-kept-only-here}). A section that holds blocks is still
+     * refused: after a section's heading may mean after the whole section.
+     */
+    private static Leaf insertionPlace(GitDocumentMaterializer.StoredDocument document, long block) {
+        GitDocumentMaterializer.StoredBlock stored = document.blocks().get(block);
+        List<Long> manifest = document.lines().stream().map(GitDocumentMaterializer.StoredLine::nid).toList();
+        if (stored == null || document.root() == null || stored.nid() != document.root().nid()
+                || textLines(document, stored, manifest) != null) {
+            return leaf(document, block);
+        }
+        List<Long> heading = headingLines(document, stored).orElse(List.of());
+        if (heading.isEmpty()) {
+            return leaf(document, block);                        // says why: a block with no heading of its own
+        }
+        int start = manifest.indexOf(heading.getFirst());
+        for (int i = 0; i < heading.size(); i++) {
+            if (start < 0 || start + i >= manifest.size() || manifest.get(start + i).longValue() != heading.get(i)) {
+                throw new IllegalArgumentException("The heading's lines are not contiguous in the document");
+            }
+        }
+        return new Leaf(stored, heading, start, start + heading.size() - 1);
     }
 
     /** The lines a block is edited as: its own, or a structured block's, child blocks included; null when it holds other blocks. */

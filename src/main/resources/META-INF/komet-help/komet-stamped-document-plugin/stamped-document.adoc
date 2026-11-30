@@ -101,11 +101,28 @@ A document saved only in this knowledge base has an ID already, which _Move to F
 A shared document keeps the identity everyone who syncs has it by, so Add Document ID is not offered for one.
 Two files that name the same ID cannot both be opened: remove the `:document-id:` line from the copy.
 
+== Including another document
+
+An include line shows another document in its place.
+One that names a file by its path shows that file, as it does in any AsciiDoc tool.
+*Insert › Include Document…*, on the right-click menu, includes a document by its ID instead: you choose it from the documents that have one, and Komet writes the line after the selected block.
+Those are the documents saved only in this knowledge base, and the files whose header names their ID; *More › Add Document ID* gives a file one.
+The line names the document by its ID, as `k:uuid=<ID>` does in a reference, and carries its title; it is an edit like any other, which _Save_ or _Commit_ records.
+A document included by its ID is shown wherever it is kept, so a file can include a document saved only in this knowledge base, and documents saved only here can include each other and files.
+Its lines are edited where they are shown, as an included file's are, and each document is recorded by its own _Save_ or _Commit_.
+In a document saved only in this knowledge base, an include line that names a path stays a line, since the document has no folder for the path to name: include the file by its ID.
+A document in the Trash is not shown, and the line says it is in the Trash.
+
+Outside Komet, in the Maven site or a PDF the build makes, there is no knowledge base to ask.
+A file included by its ID is shown when the build finds the file whose header names that ID among the document's sources.
+In place of a document saved only in a knowledge base, the build shows one line: _Not shown here: <title> is kept in a knowledge base. Open this document in Komet to read it._
+
 == Sharing
 
 *More › Share…* shares the document, and the documents it includes, with everyone who syncs this knowledge base.
 They get it when the knowledge base is next synced.
 Komet asks first, and names the documents.
+A document that includes one saved only in this knowledge base is not shared, since that one would not go with it: move it to a file first, with _More › Move to File…_.
 Do not share anything about a real patient.
 
 The file stays the document's record.

@@ -79,6 +79,254 @@ final class DocumentIdentity {
     private DocumentIdentity() {
     }
 
+    // ── the documents an include can name ────────────────────────────────────
+
+    /**
+     * A document an include can name by its identity.
+     *
+     * @param anchor   its anchor, or {@code null} for a file of the document library the store has not read yet
+     * @param identity its identity
+     * @param title    its title
+     * @param where    where it is kept: {@link #KEPT_WHERE}, or its file's path
+     */
+    record Includable(PublicId anchor, UUID identity, String title, String where) {
+        @Override
+        public String toString() {
+            return title + " — " + where;
+        }
+    }
+
+    /**
+     * The documents the store holds that an include can name by their identity (decision 9 of
+     * {@code plan-2026-11-28-documents-kept-only-here}): those saved only in this knowledge base,
+     * and files whose header names {@code :document-id:}, but those in the Trash and the one given.
+     * A file with no ID is known by its folder and path, and is included by its path.
+     *
+     * @param except the document the include goes in
+     * @return them, by title
+     */
+    static List<Includable> includable(PublicId except) {
+        List<Includable> found = new java.util.ArrayList<>();
+        java.util.Set<PublicId> seen = new java.util.HashSet<>();
+        GitDocumentMaterializer.storedDocumentsByPath().values().forEach(anchors -> anchors.forEach(anchor -> {
+            if (!seen.add(anchor) || PublicId.equals(anchor, except) || DocumentTrash.contains(anchor)) {
+                return;
+            }
+            try {
+                UUID identity = MoveToFile.identity(anchor);
+                if (!PublicId.equals(rootOf(VertexMaterializer.keptHereKey(identity)), anchor)) {
+                    return;                                      // known by its folder and path, not by an identity
+                }
+                boolean here = SharedDocuments.keptHereOnly(anchor);
+                found.add(new Includable(anchor, identity, KeptHereDocuments.title(anchor),
+                        here ? KEPT_WHERE : GitDocumentMaterializer.recordedPath(anchor).orElse("a file")));
+            } catch (RuntimeException unread) {
+                LOG.debug("Reading the identity of {} failed: {}", anchor, unread.getMessage());
+            }
+        }));
+        // the files of the document library whose header names an ID, which the store drops when it opens and reads again when one is opened
+        java.util.Set<UUID> listed = new java.util.HashSet<>();
+        found.forEach(includable -> listed.add(includable.identity()));
+        Optional<UUID> own = Optional.ofNullable(except).flatMap(anchor -> {
+            try {
+                return Optional.of(MoveToFile.identity(anchor));
+            } catch (RuntimeException unread) {
+                return Optional.empty();
+            }
+        });
+        Path library = DocumentLibrary.root();
+        for (Map.Entry<Path, LibraryHeader> file : libraryHeaders(library).entrySet()) {
+            Optional<UUID> identity = file.getValue().identity();
+            if (identity.isPresent() && !identity.equals(own) && listed.add(identity.get())) {
+                found.add(new Includable(null, identity.get(), file.getValue().title().isBlank() ? String.valueOf(file.getKey().getFileName())
+                        : file.getValue().title(), library.relativize(file.getKey()).toString().replace('\\', '/')));
+            }
+        }
+        found.sort(java.util.Comparator.comparing(Includable::title, String.CASE_INSENSITIVE_ORDER));
+        return found;
+    }
+
+    /**
+     * Where an include that names a document by its identity leads in the store.
+     *
+     * @param anchor the document's anchor
+     * @param path   its recorded path, empty for a document saved only in this knowledge base
+     * @param absent why it is not shown, as the include line's note; empty when it is shown
+     */
+    record Found(PublicId anchor, String path, String absent) { }
+
+    /**
+     * The store's document of an identity, as an include that names it finds it (decision 9 of
+     * {@code plan-2026-11-28-documents-kept-only-here}): a document saved only in this knowledge
+     * base, or a file whose header names it; one in the Trash is found and not shown.
+     *
+     * @param identity the identity the include names
+     * @return where it leads, or empty when the store holds no document of that identity
+     */
+    static Optional<Found> found(UUID identity) {
+        PublicId anchor = rootOf(VertexMaterializer.keptHereKey(identity));
+        if (!dev.ikm.tinkar.common.service.PrimitiveData.get().hasPublicId(anchor)) {
+            return Optional.empty();
+        }
+        if (DocumentTrash.contains(anchor)) {
+            return Optional.of(new Found(anchor, "", KeptHereDocuments.title(anchor) + " is in the Trash"));
+        }
+        String path = SharedDocuments.keptHereOnly(anchor) ? "" : GitDocumentMaterializer.recordedPath(anchor).orElse("");
+        return Optional.of(new Found(anchor, path, ""));
+    }
+
+    /**
+     * A lookup of the store's documents by identity, read as last committed, for an assembly read
+     * outside a card: the share's, and a test's.
+     *
+     * @return the lookup
+     */
+    static java.util.function.Function<UUID, Optional<DocumentAssembly.Identified>> storeLookup() {
+        return identity -> found(identity).flatMap(found -> found.absent().isEmpty()
+                ? GitDocumentMaterializer.load(found.anchor()).map(document -> DocumentAssembly.Identified.of(document, found.path()))
+                : Optional.of(DocumentAssembly.Identified.absent(found.absent())));
+    }
+
+    /**
+     * The store's document of an identity, read in first from the document library when the store
+     * does not hold it: a file whose header names an ID is dropped from the store when the
+     * knowledge base opens, and read again when it is opened, or now, when a document includes it.
+     * A file in a git working tree is read from its history; one in a folder without git, as one
+     * version by the person given.
+     *
+     * @param identity  the identity an include names
+     * @param personNid the person Komet opens as, for a file in a folder without git
+     * @return where it leads, or empty when neither the store nor the library has it
+     */
+    static Optional<Found> readIn(UUID identity, long personNid) {
+        Optional<Found> held = found(identity);
+        if (held.isPresent()) {
+            return held;
+        }
+        Path library = DocumentLibrary.root();
+        for (Map.Entry<Path, LibraryHeader> file : libraryHeaders(library).entrySet()) {
+            if (!file.getValue().identity().filter(identity::equals).isPresent()) {
+                continue;
+            }
+            Path absolute = file.getKey();
+            try {
+                Optional<Path> repository = GitRepo.findRoot(absolute);
+                GitDocumentMaterializer.Result read;
+                Path root;
+                String relative;
+                if (repository.isPresent()) {
+                    root = repository.get();
+                    relative = root.relativize(absolute).toString().replace('\\', '/');
+                    if (!GitOperations.committed(root, Path.of(relative))) {
+                        continue;                                // the history is what a file in git is read from
+                    }
+                    read = GitDocumentMaterializer.materialize(root, absolute);
+                } else {
+                    root = absolute.getParent();
+                    relative = String.valueOf(absolute.getFileName());
+                    read = VertexMaterializer.materializeVersion(root, Path.of(relative), EntityProxy.Concept.make(personNid));
+                }
+                if (DocumentEditor.pending(read.anchor()).isEmpty()) {
+                    DocumentFiles.remember(read.anchor(), root, relative, Files.readAllLines(absolute));
+                }
+                LOG.info("Read {} in, since a document includes it by its ID {}", absolute, identity);
+            } catch (IOException | RuntimeException failed) {
+                LOG.warn("Reading {} in for the document ID {} failed: {}", absolute, identity, failed.getMessage());
+            }
+            held = found(identity);
+            if (held.isPresent()) {
+                return held;
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** One file's header as last read: when and how big the file was, the identity it names and its title. */
+    record LibraryHeader(long modified, long size, Optional<UUID> identity, String title) { }
+
+    /** The headers of the library's files, by path, read again only when a file has changed. */
+    private static final Map<Path, LibraryHeader> HEADERS = new ConcurrentHashMap<>();
+
+    /**
+     * The AsciiDoc files of a folder and what their headers say, read from the files as they are
+     * (a folder without git has nothing else); build output and hidden folders are left out.
+     *
+     * @param folder the folder, the document library
+     * @return each file with its header, in path order
+     */
+    static Map<Path, LibraryHeader> libraryHeaders(Path folder) {
+        Map<Path, LibraryHeader> headers = new java.util.TreeMap<>();
+        if (folder == null || !Files.isDirectory(folder)) {
+            return headers;
+        }
+        try {
+            Files.walkFileTree(folder, new java.nio.file.SimpleFileVisitor<>() {
+                @Override
+                public java.nio.file.FileVisitResult preVisitDirectory(Path dir, java.nio.file.attribute.BasicFileAttributes attrs) {
+                    String name = dir.getFileName() == null ? "" : dir.getFileName().toString();
+                    return !dir.equals(folder) && (name.startsWith(".") || name.equals("target") || name.equals("node_modules"))
+                            ? java.nio.file.FileVisitResult.SKIP_SUBTREE : java.nio.file.FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public java.nio.file.FileVisitResult visitFile(Path file, java.nio.file.attribute.BasicFileAttributes attrs) {
+                    String name = file.getFileName().toString();
+                    if ((name.endsWith(".adoc") || name.endsWith(".asciidoc")) && attrs.isRegularFile()) {
+                        Path absolute = file.toAbsolutePath().normalize();
+                        long modified = attrs.lastModifiedTime().toMillis();
+                        LibraryHeader known = HEADERS.get(absolute);
+                        if (known == null || known.modified() != modified || known.size() != attrs.size()) {
+                            known = header(absolute, modified, attrs.size());
+                            HEADERS.put(absolute, known);
+                        }
+                        headers.put(absolute, known);
+                    }
+                    return java.nio.file.FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public java.nio.file.FileVisitResult visitFileFailed(Path file, IOException failure) {
+                    return java.nio.file.FileVisitResult.CONTINUE;
+                }
+            });
+        } catch (IOException unreadable) {
+            LOG.debug("Listing {} failed: {}", folder, unreadable.getMessage());
+        }
+        return headers;
+    }
+
+    /** A file's header: its first lines, to the first blank line. */
+    private static LibraryHeader header(Path file, long modified, long size) {
+        List<String> lines = new ArrayList<>();
+        try (java.io.BufferedReader in = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            String line;
+            while (lines.size() < HEADER_LINES && (line = in.readLine()) != null) {
+                lines.add(line);
+                if (line.isBlank()) {
+                    break;
+                }
+            }
+        } catch (IOException | RuntimeException unreadable) {
+            return new LibraryHeader(modified, size, Optional.empty(), "");
+        }
+        String title = lines.stream().filter(l -> l.startsWith("= ")).findFirst().map(l -> l.substring(2).strip()).orElse("");
+        Optional<UUID> identity = entryLine(lines) < 0 ? Optional.empty() : quietly(lines);
+        return new LibraryHeader(modified, size, identity, title);
+    }
+
+    /** The identity a header names, with nothing logged for one that is not a UUID: a scan reads every file. */
+    private static Optional<UUID> quietly(List<String> lines) {
+        Matcher m = ENTRY.matcher(lines.get(entryLine(lines)));
+        try {
+            return Optional.of(UUID.fromString(m.matches() && m.group(1) != null ? m.group(1).strip() : ""));
+        } catch (IllegalArgumentException notAUuid) {
+            return Optional.empty();
+        }
+    }
+
+    /** Where a document saved only in this knowledge base is, as the chooser says it. */
+    static final String KEPT_WHERE = "in this knowledge base";
+
     // ── the attribute in a text ──────────────────────────────────────────────
 
     /**

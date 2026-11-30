@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
@@ -59,6 +60,16 @@ import java.util.regex.Pattern;
  */
 public final class IncludeResolver {
 
+    /**
+     * The target prefix of an include that names a document by its identity rather than by its
+     * path, as a reference to the document does: {@code include::k:uuid=<id>[title="…"]}
+     * (IKE-Network/ike-issues#1313, decision 9). The store resolves it, not a path.
+     */
+    public static final String BY_IDENTITY = "k:uuid=";
+
+    /** What a resolution says of an include that names a document by its identity. */
+    public static final String NAMES_AN_IDENTITY = "names a document by its ID";
+
     /** Where a library's AsciiDoc sources are, relative to its module: the one path the roots rule relies on. */
     public static final String ASCIIDOC_ROOT = "src/docs/asciidoc";
 
@@ -89,6 +100,64 @@ public final class IncludeResolver {
         public int line() {
             return reference.line();
         }
+
+        /** @return the identity the include names, when it names a document by its ID rather than by a path */
+        public Optional<UUID> identity() {
+            return IncludeResolver.identity(reference.target());
+        }
+    }
+
+    /**
+     * The identity an include target names, when it names a document by its ID.
+     *
+     * @param target the target as written
+     * @return the identity, or empty for a path, or for {@value #BY_IDENTITY} followed by something not a UUID
+     */
+    public static Optional<UUID> identity(String target) {
+        String t = target == null ? "" : target.strip();
+        if (!t.startsWith(BY_IDENTITY)) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(UUID.fromString(t.substring(BY_IDENTITY.length()).strip()));
+        } catch (IllegalArgumentException notAUuid) {
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * What a resolution says of an include that names a document by its ID: that it does, or that
+     * what follows {@value #BY_IDENTITY} is not a UUID.
+     *
+     * @param target the target as written, beginning with {@value #BY_IDENTITY}
+     * @return the reason
+     */
+    public static String reasonFor(String target) {
+        return identity(target).isPresent() ? NAMES_AN_IDENTITY : target.strip().substring(BY_IDENTITY.length()).strip() + " is not a document ID";
+    }
+
+    /**
+     * Whether an include target names a document by its ID, a UUID or not: such a target is never a path.
+     *
+     * @param target the target as written
+     * @return whether it begins with {@value #BY_IDENTITY}
+     */
+    public static boolean byIdentity(String target) {
+        return target != null && target.strip().startsWith(BY_IDENTITY);
+    }
+
+    /**
+     * The include line that names a document by its identity, as <em>Insert › Include Document…</em>
+     * writes it: one level down, so the document's title is a section's heading, and with its
+     * title, which is what a render outside Komet shows in its place when it cannot find the file.
+     *
+     * @param identity the document's identity
+     * @param title    its title
+     * @return the line
+     */
+    public static String includeLine(UUID identity, String title) {
+        String named = title == null ? "" : title.strip().replace("\"", "'").replace("]", ")");
+        return "include::" + BY_IDENTITY + identity + "[leveloffset=+1" + (named.isEmpty() ? "" : ",title=\"" + named + "\"") + "]";
     }
 
     /**
@@ -204,6 +273,9 @@ public final class IncludeResolver {
         String target = include.target().strip();
         if (target.isEmpty()) {
             return new Resolution(include, Optional.empty(), "empty target");
+        }
+        if (byIdentity(target)) {
+            return new Resolution(include, Optional.empty(), reasonFor(target));
         }
         if (target.contains("://")) {
             return new Resolution(include, Optional.empty(), "a URI, not a file in this repository");
