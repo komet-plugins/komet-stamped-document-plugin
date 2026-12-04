@@ -2603,6 +2603,302 @@ public final class DocumentSurfaceView {
         }
     }
 
+    // ── the reader's place across views ───────────────────────────────────────
+
+    /**
+     * Where the reader is in the Reading or Source view, as a place every view can find
+     * ({@link LinePlace}): the selection's first line while its row is in the viewport, at that
+     * row's top; else the point at the middle of the viewport, as the line drawn there and how far
+     * down that line's extent the point is.
+     *
+     * @return the place; empty in the Page layout or the Graph view, or before the view is laid out
+     */
+    Optional<LinePlace> linePlace() {
+        if (assembly == null || (view != View.READING && view != View.SOURCE)) {
+            return Optional.empty();
+        }
+        List<Area> shown = shownAreas();
+        if (selection != null) {
+            double at = heightOfLine(shown, selection.min());
+            if (LinePlace.inView(at)) {
+                return Optional.of(new LinePlace(selection.min(), at));
+            }
+        }
+        Optional<DocumentSurface.At> middle = surface.at(LinePlace.MIDDLE);
+        if (middle.isEmpty() || middle.get().blockIndex() >= shown.size()) {
+            return Optional.empty();
+        }
+        int index = middle.get().blockIndex();
+        Area area = shown.get(index);
+        Node block = surface.block(index).stackNode();
+        int ordinal = lineAt(area, block, middle.get().inset());
+        if (ordinal < 0) {
+            return Optional.empty();
+        }
+        double[] span = lineSpan(area, block, ordinal);
+        double extent = span[1] - span[0];
+        double within = extent <= 0 ? 0 : Math.clamp((middle.get().inset() - span[0]) / extent, 0, 1);
+        return Optional.of(new LinePlace(ordinal, surface.heightOf(index, span[0] + within * extent), within));
+    }
+
+    /**
+     * Puts a place another view took (or this one, before it was drawn again) where it stood: the
+     * point of the line at its height in the viewport. A line this view does not draw — an
+     * attribute line or a conditional's directive, which only the Source view shows — is stood in
+     * for by the top of the nearest line before it that the view does draw. In the Reading view a
+     * fold that hides the line is opened.
+     *
+     * @param place        the place
+     * @param afterApplied run on the FX thread once the line stands there, or at once when the
+     *                     view cannot put it anywhere; may be {@code null}
+     */
+    void placeLine(LinePlace place, Runnable afterApplied) {
+        int[] found = assembly == null || place == null || (view != View.READING && view != View.SOURCE)
+                ? null : areaHolding(shownAreas(), place.ordinal());
+        if (found == null) {
+            if (afterApplied != null) {
+                afterApplied.run();
+            }
+            return;
+        }
+        List<Area> shown = shownAreas();
+        if (view == View.READING) {
+            unfoldToShow(found[0]);
+        }
+        Area area = shown.get(found[0]);
+        int ordinal = found[1];
+        double within = ordinal == place.ordinal() ? place.within() : 0;
+        surface.placeInViewport(found[0], block -> {
+            double[] span = lineSpan(area, block, ordinal);
+            return span[0] + within * Math.max(0, span[1] - span[0]);
+        }, place.height(), afterApplied);
+    }
+
+    /**
+     * How far down the viewport a line's row begins in the Reading or Source view; for tests.
+     *
+     * @param ordinal the line
+     * @return 0 at the viewport's top edge, 1 at its bottom; NaN in another view, where the line is not drawn, or where its block is not built
+     */
+    double heightOf(int ordinal) {
+        return view == View.READING || view == View.SOURCE ? heightOfLine(shownAreas(), ordinal) : Double.NaN;
+    }
+
+    /**
+     * How far down the viewport a line's row begins, where the view draws it in a block that is built.
+     *
+     * @return 0 at the viewport's top edge, 1 at its bottom; NaN where the line is not drawn or its block is not built
+     */
+    private double heightOfLine(List<Area> shown, int ordinal) {
+        int[] found = areaHolding(shown, ordinal);
+        if (found == null || found[1] != ordinal || found[0] >= surface.blockCount() || !surface.block(found[0]).isRealized()) {
+            return Double.NaN;
+        }
+        return surface.heightOf(found[0], lineSpan(shown.get(found[0]), surface.block(found[0]).stackNode(), ordinal)[0]);
+    }
+
+    /**
+     * The area that draws a line, with the ordinal it draws: the line itself, else the nearest
+     * line before it that an area draws, else the first after it. A front list's entry stands on
+     * its target's line and is passed over, as {@link #reveal} passes it over.
+     *
+     * @return {@code {area index, ordinal drawn}}; null when no area draws a line
+     */
+    private int[] areaHolding(List<Area> shown, int ordinal) {
+        int[] before = null;
+        int[] after = null;
+        for (int i = 0; i < shown.size(); i++) {
+            Area area = shown.get(i);
+            if (area.frontList) {
+                continue;
+            }
+            for (StoredLine line : area.lines) {
+                int o = ordinal(area, line.nid());
+                if (o < 0) {
+                    continue;
+                }
+                if (o == ordinal) {
+                    return new int[] {i, o};
+                }
+                if (o < ordinal && (before == null || o > before[1])) {
+                    before = new int[] {i, o};
+                } else if (o > ordinal && (after == null || o < after[1])) {
+                    after = new int[] {i, o};
+                }
+            }
+        }
+        return before != null ? before : after;
+    }
+
+    /**
+     * The line drawn at a height of an area's block: read from the area's text where it can be,
+     * else taken in proportion to the height among the area's lines.
+     *
+     * @param area  the area
+     * @param block the area's block, as the surface stacks it
+     * @param inset how far below the block's top edge, in the stack's points
+     * @return the line's ordinal; -1 when the area draws no line
+     */
+    private int lineAt(Area area, Node block, double inset) {
+        if (area.lines.isEmpty()) {
+            return -1;
+        }
+        RichTextArea text = measurable(area);
+        if (text != null) {
+            javafx.geometry.Point2D local = text.sceneToLocal(block.localToScene(0, inset));
+            if (local != null) {
+                Optional<LineRun> run = area.model.runAt(TextRows.rowAt(text, local.getY()));
+                if (run.isPresent()) {
+                    int ordinal = ordinal(area, run.get().nid());
+                    if (ordinal >= 0) {
+                        return ordinal;
+                    }
+                }
+            }
+        }
+        double height = block.getLayoutBounds().getHeight();
+        int index = height <= 0 ? 0 : (int) Math.floor(Math.clamp(inset / height, 0, 1) * area.lines.size());
+        return ordinal(area, area.lines.get(Math.clamp(index, 0, area.lines.size() - 1)).nid());
+    }
+
+    /**
+     * Where a line is drawn in its area's block, in the stack's points below the block's top
+     * edge: the top of the row it begins in, and the top of the row the area's next line begins
+     * in (the text's foot, for the area's last line). Measured in the area's text where it can
+     * be; else each of the area's lines takes an equal share of the block's height, as a tree, a
+     * chart or a table drawn from a few lines does.
+     *
+     * @param area    the area that draws the line
+     * @param block   the area's block, as the surface stacks it
+     * @param ordinal the line
+     * @return {@code {top, bottom}}, the bottom never above the top
+     */
+    private double[] lineSpan(Area area, Node block, int ordinal) {
+        int index = 0;
+        for (int i = 0; i < area.lines.size(); i++) {
+            if (ordinal(area, area.lines.get(i).nid()) == ordinal) {
+                index = i;
+                break;
+            }
+        }
+        RichTextArea text = measurable(area);
+        if (text != null && !area.lines.isEmpty()) {
+            long nid = area.lines.get(index).nid();
+            LineRun first = null;
+            LineRun next = null;
+            for (LineRun run : area.model.runs()) {
+                if (first == null) {
+                    if (run.nid() == nid) {
+                        first = run;
+                    }
+                } else if (run.nid() != nid) {
+                    next = run;
+                    break;
+                }
+            }
+            if (first != null) {
+                double top = inBlock(block, text, TextRows.rowTop(text, first.startPos()));
+                if (!Double.isNaN(top)) {
+                    double bottom = inBlock(block, text, next == null ? text.getHeight() : TextRows.rowTop(text, next.startPos()));
+                    return new double[] {top, Double.isNaN(bottom) ? top : Math.max(top, bottom)};
+                }
+            }
+        }
+        double height = block.getLayoutBounds().getHeight();
+        int lines = Math.max(1, area.lines.size());
+        return new double[] {height * index / lines, height * (index + 1) / lines};
+    }
+
+    /** A height in an area's text as a height below its block's top edge; NaN for NaN or a text out of the block's scene. */
+    private static double inBlock(Node block, RichTextArea text, double y) {
+        if (Double.isNaN(y)) {
+            return Double.NaN;
+        }
+        javafx.geometry.Point2D point = block.sceneToLocal(text.localToScene(0, y));
+        return point == null ? Double.NaN : point.getY();
+    }
+
+    /**
+     * The area's text, when the rows its lines are drawn in can be read from it: a control drawn
+     * from the area's own lines, shown, laid out and in a window. A table row draws its cells, a
+     * structured kind its own control and a figure a drawing, so theirs cannot.
+     */
+    private static RichTextArea measurable(Area area) {
+        RichTextArea text = area.area;
+        if (text == null || area.model == null || !area.cells.isEmpty() || area.structuredView != null || area.drawing != null) {
+            return null;
+        }
+        return text.isVisible() && text.getHeight() > 0 && text.getModel() == area.model
+                && text.getScene() != null && text.getScene().getWindow() != null ? text : null;
+    }
+
+    /**
+     * The line a Page layout's line begins with, for the place a switch from the pages carries:
+     * the first stored line its text is drawn from. A front list's entry stands on its target's
+     * line, so it is passed over for the next laid line.
+     *
+     * @param unit       the unit the laid line is a line of
+     * @param lineOfUnit which line of it
+     * @return the line's ordinal; -1 when no laid line from there on draws a stored line
+     */
+    int ordinalOnPage(int unit, int lineOfUnit) {
+        boolean reached = false;
+        for (PageLine laid : pageLines) {
+            if (!reached) {
+                if (laid.unit != unit || laid.lineOfUnit != lineOfUnit) {
+                    continue;
+                }
+                reached = true;
+            }
+            if (laid.unitArea.frontList) {
+                continue;
+            }
+            for (StoredLine line : laid.spec.lines()) {
+                int ordinal = ordinal(laid.unitArea, line.nid());
+                if (ordinal >= 0) {
+                    return ordinal;
+                }
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * The Page layout's line a stored line begins on; for a line the pages do not draw, the
+     * nearest before it that they do, else the first after it.
+     *
+     * @param ordinal the line
+     * @return {@code {unit, lineOfUnit}}; null when the pages draw no stored line
+     */
+    int[] pageLineOf(int ordinal) {
+        int[] before = null;
+        int beforeOrdinal = -1;
+        int[] after = null;
+        int afterOrdinal = Integer.MAX_VALUE;
+        for (PageLine laid : pageLines) {
+            if (laid.unitArea.frontList) {
+                continue;
+            }
+            for (StoredLine line : laid.spec.lines()) {
+                int o = ordinal(laid.unitArea, line.nid());
+                if (o < 0) {
+                    continue;
+                }
+                if (o == ordinal) {
+                    return new int[] {laid.unit, laid.lineOfUnit};
+                }
+                if (o < ordinal && o > beforeOrdinal) {
+                    before = new int[] {laid.unit, laid.lineOfUnit};
+                    beforeOrdinal = o;
+                } else if (o > ordinal && o < afterOrdinal) {
+                    after = new int[] {laid.unit, laid.lineOfUnit};
+                    afterOrdinal = o;
+                }
+            }
+        }
+        return before != null ? before : after;
+    }
+
     /**
      * The match last shown on the pages, the line area its words were selected in, and the
      * selection made there: so the match is selected again when the pages are laid again on

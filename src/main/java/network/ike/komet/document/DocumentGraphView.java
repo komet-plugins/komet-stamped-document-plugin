@@ -214,7 +214,7 @@ final class DocumentGraphView {
     /** Every node row in document order, the lines' by their surface ordinal. */
     private final List<TreeItem<Row>> nodeItems = new ArrayList<>();
     /** For each surface ordinal, the deepest node rows that span it: the lines' rows, or in Elements mode the text and elements made of it. */
-    private final Map<Integer, List<TreeItem<Row>>> lineItems = new HashMap<>();
+    private final java.util.NavigableMap<Integer, List<TreeItem<Row>>> lineItems = new java.util.TreeMap<>();
     private final Map<String, Image> identicons = new HashMap<>();
     private DocumentGraph.Node root;
     private DocumentAssembly assembly;
@@ -616,6 +616,144 @@ final class DocumentGraphView {
         for (TreeItem<Row> parent = item.getParent(); parent != null; parent = parent.getParent()) {
             parent.setExpanded(true);
         }
+    }
+
+    // ── the reader's place across views ───────────────────────────────────────
+
+    /** How many frames {@link #placeRow} waits at most for the tree to be shown and lay its rows out. */
+    private static final int PLACE_WAIT_FRAMES = 60;
+
+    /**
+     * Where the reader is in the tree, as a place every view can find ({@link LinePlace}): the
+     * selection's first line while one of its rows is in the viewport, else the line of the row
+     * at the middle of the viewport (a property or edge row standing for its node, a node with no
+     * line of its own for the nearest node above it that has one); and how far down the viewport
+     * that row stands.
+     *
+     * @return the place; empty before the tree is shown and laid out
+     */
+    Optional<LinePlace> linePlace() {
+        Optional<javafx.scene.control.skin.VirtualFlow<?>> laid = flow();
+        if (root == null || laid.isEmpty()) {
+            return Optional.empty();
+        }
+        javafx.scene.control.skin.VirtualFlow<?> flow = laid.get();
+        Optional<LineSelection> selection = host.selection();
+        if (selection.isPresent()) {
+            for (TreeItem<Row> item : lineItems.getOrDefault(selection.get().min(), List.of())) {
+                double at = heightOfRow(flow, tree.getRow(item));
+                if (LinePlace.inView(at)) {
+                    return Optional.of(new LinePlace(selection.get().min(), at));
+                }
+            }
+        }
+        javafx.scene.control.IndexedCell<?> first = flow.getFirstVisibleCell();
+        javafx.scene.control.IndexedCell<?> last = flow.getLastVisibleCell();
+        if (first == null || last == null) {
+            return Optional.empty();
+        }
+        double middle = LinePlace.MIDDLE * flow.getHeight();
+        javafx.scene.control.IndexedCell<?> found = last;
+        for (int i = first.getIndex(); i <= last.getIndex(); i++) {
+            javafx.scene.control.IndexedCell<?> cell = flow.getVisibleCell(i);
+            if (cell != null && cell.getLayoutY() + cell.getHeight() > middle) {
+                found = cell;
+                break;
+            }
+        }
+        for (TreeItem<Row> item = tree.getTreeItem(found.getIndex()); item != null; item = item.getParent()) {
+            if (item.getValue() != null && item.getValue().node().first() >= 0) {
+                return Optional.of(new LinePlace(item.getValue().node().first(), found.getLayoutY() / flow.getHeight()));
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Puts a place another view took where it stood: the row of the line (in Elements mode, of
+     * what is made of it) at its height in the viewport, its ancestors expanded. A line the tree
+     * has no row for is stood in for by the nearest line before it that has one.
+     *
+     * @param place        the place
+     * @param afterApplied run on the FX thread once the row stands there, or once the tree has
+     *                     shown it cannot put it there; may be {@code null}
+     */
+    void placeLine(LinePlace place, Runnable afterApplied) {
+        Runnable done = afterApplied == null ? () -> { } : afterApplied;
+        if (root == null || place == null || lineItems.isEmpty()) {
+            done.run();
+            return;
+        }
+        Map.Entry<Integer, List<TreeItem<Row>>> entry = lineItems.floorEntry(place.ordinal());
+        if (entry == null) {
+            entry = lineItems.ceilingEntry(place.ordinal());
+        }
+        if (entry == null || entry.getValue().isEmpty()) {
+            done.run();
+            return;
+        }
+        TreeItem<Row> item = entry.getValue().getFirst();
+        expandAncestors(item);
+        placeRow(root, item, place.height(), 0, done);
+    }
+
+    /**
+     * Scrolls the item's row to a height once the tree has laid out the rows it now has; nothing
+     * once another tree is shown. The tree's flow learns how many rows there are only when the
+     * tree is laid out, so the tree is laid out here; a tree not yet in a window is waited for,
+     * a frame at a time.
+     */
+    private void placeRow(DocumentGraph.Node shown, TreeItem<Row> item, double height, int attempt, Runnable done) {
+        if (shown != root) {
+            return;
+        }
+        if (tree.getScene() != null) {
+            tree.applyCss();
+            tree.layout();
+        }
+        Optional<javafx.scene.control.skin.VirtualFlow<?>> laid = flow();
+        if (laid.isEmpty() || laid.get().getCellCount() != tree.getExpandedItemCount()) {
+            if (attempt < PLACE_WAIT_FRAMES) {
+                PauseTransition frame = new PauseTransition(Duration.millis(16));
+                frame.setOnFinished(e -> placeRow(shown, item, height, attempt + 1, done));
+                frame.play();
+            } else {
+                done.run();
+            }
+            return;
+        }
+        int row = tree.getRow(item);
+        if (row < 0) {
+            done.run();
+            return;
+        }
+        javafx.scene.control.skin.VirtualFlow<?> flow = laid.get();
+        double wanted = height * flow.getHeight();
+        flow.scrollToTop(row);
+        flow.layout();                                       // the cells stand for the row at the top before they are moved by points
+        // the flow moves by its own reckoning of rows it has not drawn, which differ in height: measure, and move by what is left
+        for (int pass = 0; pass < 3; pass++) {
+            javafx.scene.control.IndexedCell<?> cell = flow.getVisibleCell(row);
+            double off = cell == null ? Double.NaN : cell.getLayoutY() - wanted;
+            if (Double.isNaN(off) || Math.abs(off) < 0.5) {
+                break;
+            }
+            flow.scrollPixels(off);
+            flow.layout();
+        }
+        done.run();
+    }
+
+    /** @return how far down the viewport a row stands, 0 the top edge and 1 the bottom; NaN for a row not drawn */
+    private static double heightOfRow(javafx.scene.control.skin.VirtualFlow<?> flow, int row) {
+        javafx.scene.control.IndexedCell<?> cell = row < 0 ? null : flow.getVisibleCell(row);
+        return cell == null || flow.getHeight() <= 0 ? Double.NaN : cell.getLayoutY() / flow.getHeight();
+    }
+
+    /** @return the tree's flow, once its skin has laid it out with rows and a height */
+    private Optional<javafx.scene.control.skin.VirtualFlow<?>> flow() {
+        return tree.lookup(".virtual-flow") instanceof javafx.scene.control.skin.VirtualFlow<?> flow
+                && flow.getCellCount() > 0 && flow.getHeight() > 0 ? Optional.of(flow) : Optional.empty();
     }
 
     /**

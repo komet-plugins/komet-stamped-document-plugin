@@ -310,6 +310,8 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                 case GRAPH -> "mdi2f-file-tree-outline";
             });
     private PageStackView pageStack;
+    /** The reader's place as it is carried from view to view, so switching back and forth returns to it. */
+    private final ViewPlaces places = new ViewPlaces();
     /** The Graph view: a tree over the shown assembly, in the surface's place while it is chosen. */
     private DocumentGraphView graph;
     /** The Graph view's three modes as one segmented control, on the toolbar while the graph is shown. */
@@ -845,9 +847,13 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             preferences().put(PREF_VIEW, is.name());
             syncPreferences();
             if (surface != null) {
+                // the line the reader is looking at, read while the view they are leaving still shows it, is put
+                // where it stood in the view they come to, so they need not look for their place (LinePlace)
+                Optional<LinePlace> place = places.take(linePlace());
                 applyMeasure();
                 surface.setView(is);
                 showCenter(is);
+                place.ifPresent(this::placeLine);
                 find(false);                                       // the matches are of the view shown
             }
         });
@@ -871,7 +877,11 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             preferences().put(PREF_GRAPH_MODE, is.name());
             syncPreferences();
             if (graph != null) {
+                // the tree is built again in another mode: the row the reader was looking at is put back by its line
+                Optional<LinePlace> place = surface != null && surface.view() == DocumentSurfaceView.View.GRAPH
+                        ? places.take(graph.linePlace()) : Optional.empty();
                 graph.setMode(is);
+                place.ifPresent(this::placeLine);
                 find(false);                                       // the tree is built again: its rows are found again
             }
         });
@@ -2136,6 +2146,94 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
     }
 
     /**
+     * Where the reader is in the view shown, as a line every view can find ({@link LinePlace}):
+     * the selection's first line while it is in view, else the line at the middle of the view.
+     *
+     * @return the place; empty when no document is shown or the view is not laid out yet
+     */
+    private Optional<LinePlace> linePlace() {
+        if (surface == null || shown == null || assembly == null) {
+            return Optional.empty();
+        }
+        return switch (surface.view()) {
+            case READING, SOURCE -> surface.linePlace();
+            case GRAPH -> graph == null ? Optional.empty() : graph.linePlace();
+            case PAGE_LAYOUT -> pagePlace();
+        };
+    }
+
+    /** Where the reader is on the pages: {@link #linePlace} for the Page layout. */
+    private Optional<LinePlace> pagePlace() {
+        if (pageStack == null || over.getContent() != pageStack) {
+            return Optional.empty();
+        }
+        Optional<LineSelection> selection = surface.selection();
+        if (selection.isPresent()) {
+            int[] line = surface.pageLineOf(selection.get().min());
+            double at = line == null ? Double.NaN : pageStack.heightOf(line[0], line[1]);
+            if (LinePlace.inView(at)) {
+                return Optional.of(new LinePlace(selection.get().min(), at));
+            }
+        }
+        PageStackView stack = pageStack;
+        return stack.anchorAt(LinePlace.MIDDLE).flatMap(at -> {
+            int ordinal = surface.ordinalOnPage(at.unit(), at.lineOfUnit());
+            return ordinal < 0 ? Optional.empty() : Optional.of(new LinePlace(ordinal, stack.heightOf(at)));
+        });
+    }
+
+    /**
+     * Puts a place taken in another view where it stood in the view now shown, and carries it
+     * ({@link ViewPlaces}): until the reader moves, a switch onward takes this place again rather
+     * than the view's reading of it.
+     */
+    private void placeLine(LinePlace place) {
+        Runnable placed = places.putting(place, this::linePlace);
+        switch (surface.view()) {
+            case READING, SOURCE -> surface.placeLine(place, placed);
+            case GRAPH -> graph.placeLine(place, placed);
+            case PAGE_LAYOUT -> {
+                if (pageStack != null) {
+                    placeOnPages(pageStack, place, placed);
+                } else {
+                    placed.run();
+                }
+            }
+        }
+    }
+
+    /**
+     * Puts a place on a stack of pages, once the stack has a viewport to scroll: a new stack is
+     * laid out a pulse or two after it is shown, as {@link #restorePlace} waits for.
+     *
+     * @param placed run once the place stands on the pages, or at once when they draw none of its lines
+     */
+    private void placeOnPages(PageStackView stack, LinePlace place, Runnable placed) {
+        int[] line = surface.pageLineOf(place.ordinal());
+        if (line == null) {
+            placed.run();
+            return;
+        }
+        Runnable put = () -> {
+            stack.placeLine(line[0], line[1], place.height());
+            placed.run();
+        };
+        if (stack.getViewportBounds().getHeight() > 0) {
+            put.run();
+            return;
+        }
+        stack.viewportBoundsProperty().addListener(new javafx.beans.value.ChangeListener<>() {
+            @Override
+            public void changed(javafx.beans.value.ObservableValue<? extends javafx.geometry.Bounds> observable, javafx.geometry.Bounds was, javafx.geometry.Bounds is) {
+                if (is.getHeight() > 0) {
+                    stack.viewportBoundsProperty().removeListener(this);
+                    Platform.runLater(put);
+                }
+            }
+        });
+    }
+
+    /**
      * Puts the reader's place back on a stack of pages just laid again. A new stack has no
      * viewport to scroll until it is laid out, a pulse or two after it is shown, so the place
      * waits for the viewport.
@@ -2164,6 +2262,9 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                 && PublicId.equals(shown.anchor(), loaded.document().anchor()) ? pageStack.anchor() : Optional.empty();
         // the document that is shown, read again after an edit, a mark, a comment or a commit: what did not change stays as it is drawn
         boolean again = shown != null && PublicId.equals(shown.anchor(), loaded.document().anchor());
+        if (!again) {
+            places.forget();                                           // a place carried between views is a line of the document it was taken in
+        }
         shown = loaded.document();
         assembly = opened.assembly();
         members = opened.members();
@@ -2748,11 +2849,14 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             typstLayout = layout;
             pageModel = settled.model();
             pagePasses = settled.passes();
-            Optional<PageStackView.Anchor> anchor = pageStack.anchor();
+            // the line the reader is looking at, kept by its stored line: Typst breaks lines where JavaFX did not, so
+            // a unit's line number names other words once the pages are laid again
+            Optional<LinePlace> place = places.take(pagePlace());
+            Optional<PageStackView.Anchor> anchor = place.isEmpty() ? pageStack.anchor() : Optional.empty();
             surface.beginLineCheck(geometry.contentLeft());
             surface.layoutLines(layout, units);
             pageStack.show(content());
-            anchor.ifPresent(pageStack::restore);
+            place.ifPresentOrElse(this::placeLine, () -> anchor.ifPresent(pageStack::restore));
             surface.renderSelection();
             showPageIndicator();
             // The footer's line stays the document's: how the pages settled is detail.

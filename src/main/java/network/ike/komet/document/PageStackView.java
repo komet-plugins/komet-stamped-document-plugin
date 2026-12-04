@@ -367,6 +367,88 @@ public final class PageStackView extends ScrollPane {
         return Optional.empty();
     }
 
+    /**
+     * The line whose row holds a height in the viewport: on the page at that height (with two
+     * pages to a row, the left one, which is read first), the last line whose top is at or above
+     * it, else the page's first line; on a page that draws no line, the next line laid.
+     *
+     * @param height 0 the viewport's top edge, 1 its bottom
+     * @return the line, its offset being its top's distance below the viewport's top in the
+     *         pages' own points; empty before the stack is laid out
+     */
+    Optional<Anchor> anchorAt(double height) {
+        double room = getViewportBounds().getHeight() / zoom;
+        if (content == null || sheets.isEmpty() || room <= 0) {
+            return Optional.empty();
+        }
+        double top = viewportTop();
+        double y = top + height * room;
+        int page = Math.min(sheets.size() - 1, firstOfRow(Math.clamp(rowAt(y), 0, rowOf(sheets.size() - 1))));
+        double sheetTop = sheetTop(page);
+        Anchor found = null;
+        for (Place place : content.places(page)) {
+            double lineTop = sheetTop + place.top();
+            if (found != null && lineTop > y) {
+                break;
+            }
+            found = new Anchor(place.unit(), place.lineOfUnit(), lineTop - top);
+        }
+        for (int p = page + 1; found == null && p < sheets.size(); p++) {
+            List<Place> places = content.places(p);
+            if (!places.isEmpty()) {
+                found = new Anchor(places.getFirst().unit(), places.getFirst().lineOfUnit(), sheetTop(p) + places.getFirst().top() - top);
+            }
+        }
+        return Optional.ofNullable(found);
+    }
+
+    /**
+     * How far down the viewport a line stands.
+     *
+     * @param anchor a line, as {@link #anchorAt} found it
+     * @return 0 at the viewport's top edge and 1 at its bottom
+     */
+    double heightOf(Anchor anchor) {
+        double room = getViewportBounds().getHeight() / zoom;
+        return room <= 0 ? Double.NaN : anchor.offset() / room;
+    }
+
+    /**
+     * How far down the viewport a unit's line stands.
+     *
+     * @param unit       the unit
+     * @param lineOfUnit which line of it
+     * @return 0 at the viewport's top edge, 1 at its bottom, beyond that range out of view; NaN when no page holds it
+     */
+    double heightOf(int unit, int lineOfUnit) {
+        double room = getViewportBounds().getHeight() / zoom;
+        if (content == null || room <= 0) {
+            return Double.NaN;
+        }
+        double top = viewportTop();
+        for (int p = 0; p < sheets.size(); p++) {
+            for (Place place : content.places(p)) {
+                if (place.unit() == unit && place.lineOfUnit() == lineOfUnit) {
+                    return (sheetTop(p) + place.top() - top) / room;
+                }
+            }
+        }
+        return Double.NaN;
+    }
+
+    /**
+     * Scrolls so a unit's line stands at a height in the viewport: how the pages put the line a
+     * reader was looking at in another view where it stood there.
+     *
+     * @param unit       the unit
+     * @param lineOfUnit which line of it; the unit's first line stands in when it has no such line
+     * @param height     0 the viewport's top edge, 1 its bottom
+     */
+    void placeLine(int unit, int lineOfUnit, double height) {
+        double room = getViewportBounds().getHeight() / zoom;
+        restore(new Anchor(unit, lineOfUnit, Math.max(0, height) * room));
+    }
+
     /** Scrolls so the anchored line is where it was; the unit's first line stands in when the line count changed. */
     void restore(Anchor anchor) {
         if (content == null || anchor == null) {

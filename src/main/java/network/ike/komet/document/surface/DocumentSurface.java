@@ -39,7 +39,9 @@ import network.ike.komet.document.RichTextViewpoint;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.function.Supplier;
+import java.util.function.ToDoubleFunction;
 
 /**
  * The v1 Document surface ({@code IKE-Network/ike-issues#808}): a single-column, read-only
@@ -1753,5 +1755,118 @@ public final class DocumentSurface extends BorderPane {
         double viewportHeight = scroll.getViewportBounds().getHeight();
         double range = contentHeight - viewportHeight;
         scroll.setVvalue(range <= 0 ? 0 : Math.clamp(y / range, 0, 1));
+    }
+
+    // ── Places by their height in the viewport ───────────────────────────
+
+    /**
+     * A height in the viewport, read against the blocks: the block drawn there, and how far
+     * below that block's top edge the height falls.
+     *
+     * @param blockIndex the block
+     * @param inset      how far below the block's top edge the height falls, in the stack's points
+     */
+    public record At(int blockIndex, double inset) { }
+
+    /**
+     * The block drawn at a height in the viewport: the last laid-out block whose top is at or
+     * above it. A block a fold hides is passed over.
+     *
+     * @param height 0 the viewport's top edge, 1 its bottom
+     * @return the block and how far down it; empty before the surface is laid out, or when it holds no block
+     */
+    public Optional<At> at(double height) {
+        double top = viewportTop();
+        if (blocks.isEmpty() || Double.isNaN(top)) {
+            return Optional.empty();
+        }
+        double y = top + height * scroll.getViewportBounds().getHeight();
+        int found = -1;
+        for (int i = 0; i < blocks.size(); i++) {
+            double blockTop = topOf(blocks.get(i));
+            if (Double.isNaN(blockTop)) {
+                continue;
+            }
+            if (found >= 0 && blockTop > y) {
+                break;
+            }
+            found = i;                                       // the first laid block stands in for a height above every block
+            if (blockTop > y) {
+                break;
+            }
+        }
+        return found < 0 ? Optional.empty() : Optional.of(new At(found, y - topOf(blocks.get(found))));
+    }
+
+    /**
+     * How far down the viewport a point of a block stands.
+     *
+     * @param blockIndex   the block
+     * @param pointInBlock how far below the block's top edge the point is, in the stack's points
+     * @return 0 at the viewport's top edge and 1 at its bottom, beyond that range for a point out of
+     *         view; NaN when the block is not laid out (gone, or hidden by a fold) or the surface is not
+     */
+    public double heightOf(int blockIndex, double pointInBlock) {
+        if (blockIndex < 0 || blockIndex >= blocks.size()) {
+            return Double.NaN;
+        }
+        double y = topOf(blocks.get(blockIndex));
+        double top = viewportTop();
+        double viewport = scroll.getViewportBounds().getHeight();
+        return Double.isNaN(y) || Double.isNaN(top) || viewport <= 0 ? Double.NaN : (y + pointInBlock - top) / viewport;
+    }
+
+    /** How many times {@link #placeInViewport} measures and scrolls: the blocks built around the new place change their heights after the first. */
+    private static final int PLACE_PASSES = 3;
+    /** The latest {@link #placeInViewport}: a pass of an earlier one finds it is not the latest and stops. */
+    private int placing;
+
+    /**
+     * Scrolls so a point of a block stands at a height in the viewport: how a view the reader has
+     * just switched to puts the line they were looking at where it stood (see the document
+     * plugin's {@code LinePlace}).
+     *
+     * <p>The point is asked for once the block is built and the stack laid out, so a caller can
+     * measure the text drawn in it. Blocks built near the new place take their own heights, which
+     * moves what stands below the viewport's top, so the surface measures and scrolls again after
+     * the stack has settled, three times in all. Its scroll is an ordinary move
+     * of the view, so the surface keeps that place afterwards as it keeps a reader's scroll.
+     *
+     * @param blockIndex   the block
+     * @param pointInBlock how far below the block's top edge the point is, in the stack's points, given the block's node
+     * @param height       where the point is to stand: 0 the viewport's top edge, 1 its bottom
+     * @param afterApplied run on the FX thread after the last pass; may be {@code null}
+     */
+    public void placeInViewport(int blockIndex, ToDoubleFunction<Node> pointInBlock, double height, Runnable afterApplied) {
+        placePass(++placing, blockIndex, pointInBlock, height, PLACE_PASSES, afterApplied);
+    }
+
+    private void placePass(int mine, int blockIndex, ToDoubleFunction<Node> pointInBlock, double height, int passes, Runnable afterApplied) {
+        boolean[] chained = {false};
+        awaitSettledLayout(0, -1, () -> {
+            if (mine != placing || blockIndex < 0 || blockIndex >= blocks.size()) {
+                return;
+            }
+            ensureBuilt(blockIndex);
+            stack.applyCss();
+            stack.layout();
+            DocumentBlock block = blocks.get(blockIndex);
+            double y = topOf(block);
+            double viewport = scroll.getViewportBounds().getHeight();
+            double range = stack.getHeight() - viewport;
+            if (!Double.isNaN(y) && viewport > 0) {
+                double want = y + pointInBlock.applyAsDouble(block.stackNode()) - height * viewport;
+                scroll.setVvalue(range <= 0 ? 0 : Math.clamp(want / range, 0, 1));
+            }
+            if (chained[0]) {
+                return;                                      // the settle check ran the pass again: the next pass is already asked for
+            }
+            chained[0] = true;
+            if (passes > 1) {
+                placePass(mine, blockIndex, pointInBlock, height, passes - 1, afterApplied);
+            } else if (afterApplied != null) {
+                afterApplied.run();
+            }
+        });
     }
 }
