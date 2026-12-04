@@ -16,6 +16,7 @@
 package network.ike.komet.document;
 
 import design.knowledge.stamp.adoc.git.GitRepo;
+import dev.ikm.komet.layout.body.OpenJournalBodyEvent;
 import dev.ikm.komet.layout.tray.KlSidebarTray;
 import dev.ikm.komet.layout_engine.host.MakeCardWindowEvent;
 import dev.ikm.komet.layout_engine.window.RevealWindowEvent;
@@ -96,6 +97,8 @@ final class DocumentNavigatorTray implements KlSidebarTray {
     private final MarkdownEditPane detail;
     private final Label status = new Label();
     private final Button open = button("Open in Journal", "stampedDocumentNavigatorOpen", "Show the document on a card in this journal");
+    private final Button openOwn = button("Open in Own Journal", "stampedDocumentNavigatorOpenOwn",
+            "Show the document in a journal of its own, which it fills; this journal becomes its partner, where what is opened from the document is placed");
     private final Button finder = button("Show in Finder", "stampedDocumentNavigatorFinder", "Show the file or folder in the Finder");
     private final Button newDocument = button("New Document", "stampedDocumentNavigatorNewDocument",
             "Start a document saved only in this knowledge base, not in a separate file");
@@ -195,18 +198,23 @@ final class DocumentNavigatorTray implements KlSidebarTray {
 
         open.setDisable(true);
         open.setOnAction(e -> openSelected());
+        openOwn.setDisable(true);
+        openOwn.setOnAction(e -> openSelectedInOwnJournal());
         finder.setDisable(true);
         finder.setOnAction(e -> selected().ifPresent(DocumentNavigatorTray::showInFinder));
         Button refresh = button("Refresh", "stampedDocumentNavigatorRefresh", "Read the folders again");
         refresh.setOnAction(e -> shown());
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox buttons = new HBox(open, finder, spacer, refresh);
+        // Two rows: the tray is too narrow for the four in one.
+        HBox opens = new HBox(open, openOwn);
+        opens.getStyleClass().add("footer-buttons");
+        HBox buttons = new HBox(finder, spacer, refresh);
         buttons.getStyleClass().add("footer-buttons");
         status.getStyleClass().add("subtitle-label");
         status.setWrapText(true);
         status.setMinHeight(Region.USE_PREF_SIZE);
-        VBox footer = new VBox(buttons, status);
+        VBox footer = new VBox(opens, buttons, status);
         footer.getStyleClass().add("footer");
 
         root.getChildren().addAll(header, area, footer);
@@ -379,6 +387,7 @@ final class DocumentNavigatorTray implements KlSidebarTray {
     private void selectKept(KeptHereDocuments.Kept kept) {
         int asked = ++reading;
         open.setDisable(false);
+        openOwn.setDisable(false);
         finder.setDisable(true);
         CompletableFuture.supplyAsync(() -> "**" + kept.title() + "**\n\n" + KEPT_HERE + "\n\n---\n\n"
                 + DocumentLibrary.preview(GitDocumentExporter.export(kept.anchor(), false).map(GitDocumentExporter.Exported::lines).orElse(List.of())))
@@ -397,6 +406,7 @@ final class DocumentNavigatorTray implements KlSidebarTray {
         } else if (item instanceof KeptGroup) {
             ++reading;
             open.setDisable(true);
+            openOwn.setDisable(true);
             finder.setDisable(true);
             detail.showText("**" + KEPT_GROUP + "**\n\nDocuments saved only in this knowledge base, not in separate files. "
                     + "New Document starts one, and Copy into This Knowledge Base, in a document's More menu, copies a document into one.");
@@ -618,6 +628,7 @@ final class DocumentNavigatorTray implements KlSidebarTray {
     private void select(Path path) {
         int asked = ++reading;
         open.setDisable(path == null || !DocumentLibrary.isDocument(path));
+        openOwn.setDisable(path == null || !DocumentLibrary.isDocument(path));
         finder.setDisable(path == null);
         if (path == null) {
             detail.showText("");
@@ -669,6 +680,14 @@ final class DocumentNavigatorTray implements KlSidebarTray {
         selected().filter(DocumentLibrary::isDocument).ifPresent(this::open);
     }
 
+    private void openSelectedInOwnJournal() {
+        if (tree.getSelectionModel().getSelectedItem() instanceof KeptEntry entry) {
+            openOwnJournal(entry.kept.anchor(), entry.kept.title());
+            return;
+        }
+        selected().filter(DocumentLibrary::isDocument).ifPresent(this::openOwnJournal);
+    }
+
     /**
      * Shows the card already showing the file, or opens one in this journal. Either way the
      * journal scrolls to the card and flashes it, so the person sees where the document is.
@@ -689,6 +708,36 @@ final class DocumentNavigatorTray implements KlSidebarTray {
                     ((StampedDocumentCard) card).openReading(file);
                     RevealWindowEvent.reveal(card.fxObject());
                 })));
+    }
+
+    /**
+     * Shows a document in a journal of its own, which the document fills. The journal this tray is in
+     * becomes that journal's partner. A document already open is shown where it is: one document, one place.
+     */
+    private void openOwnJournal(Path file) {
+        StampedDocumentCard showing = StampedDocumentCard.showingFile(file);
+        if (showing != null) {
+            RevealWindowEvent.reveal(showing.fxObject());
+            flashStatus(file.getFileName() + " is already open: shown where it is.");
+            return;
+        }
+        String name = file.getFileName().toString().replaceFirst("\\.adoc$", "");
+        EvtBusFactory.getDefaultEvtBus().publish(journalTopic, new OpenJournalBodyEvent(this,
+                DocumentJournalBody.Provider.class.getName(), name, file.toAbsolutePath().normalize().toString()));
+    }
+
+    /**
+     * As {@link #openOwnJournal(Path)}, for a document kept only here, which has no file: the new journal
+     * is told the document's ID.
+     */
+    private void openOwnJournal(PublicId anchor, String title) {
+        StampedDocumentCard showing = StampedDocumentCard.showingDocument(anchor);
+        if (showing != null) {
+            RevealWindowEvent.reveal(showing.fxObject());
+            flashStatus(title + " is already open: shown where it is.");
+            return;
+        }
+        DocumentJournalBody.open(this, journalTopic, anchor, title);
     }
 
     /** Shows a message on the status line for a few seconds, unless another replaces it first. */
@@ -884,7 +933,14 @@ final class DocumentNavigatorTray implements KlSidebarTray {
                             view == null ? dev.ikm.tinkar.coordinate.Coordinates.Edit.Default() : view.editCoordinate().toEditCoordinateRecord(), null);
                 }
             });
-            keptMenu.getItems().addAll(openKept, trashKept);
+            javafx.scene.control.MenuItem openKeptOwn = new javafx.scene.control.MenuItem("Open in Own Journal");
+            openKeptOwn.setId("stampedDocumentNavigatorOpenKeptOwn");
+            openKeptOwn.setOnAction(e -> {
+                if (getTreeItem() instanceof KeptEntry entry) {
+                    openOwnJournal(entry.kept.anchor(), entry.kept.title());
+                }
+            });
+            keptMenu.getItems().addAll(openKept, openKeptOwn, trashKept);
             javafx.scene.control.MenuItem create = new javafx.scene.control.MenuItem("New Document");
             create.setId("stampedDocumentNavigatorNewDocumentInGroup");
             create.setOnAction(e -> newDocument());

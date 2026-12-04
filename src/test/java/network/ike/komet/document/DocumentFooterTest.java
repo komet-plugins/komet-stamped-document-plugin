@@ -41,6 +41,15 @@ class DocumentFooterTest {
     }
 
     @Test
+    void twoPagesSideBySideAreNamedTogether() {
+        assertEquals("Pages 2\u20133 of 12", DocumentFooter.pages(Folios.NONE, 1, 2, 12));
+        Folios book = new Folios(13, true);
+        assertEquals("Pages ii\u2013iii, 2\u20133 of 196", DocumentFooter.pages(book, 1, 2, 196));
+        assertEquals("Pages xiii\u20131, 13\u201314 of 196", DocumentFooter.pages(book, 12, 13, 196), "the last list page beside the body's first");
+        assertEquals("Pages 1\u20132 of 196", DocumentFooter.pages(book, 0, 1, 196), "a page that prints no number: the places alone");
+    }
+
+    @Test
     void aDocumentWithFrontMatterNamesThePageByItsPrintedFolioAndThenItsPlace() {
         Folios book = new Folios(13, true);                       // the regulatory book: a title page, twelve pages of lists, then the body
         assertEquals("Page iii, 3 of 196", DocumentFooter.page(book, 2, 196));

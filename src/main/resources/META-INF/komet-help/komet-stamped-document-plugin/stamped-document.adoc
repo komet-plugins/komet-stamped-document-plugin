@@ -54,6 +54,25 @@ Where it is not, the card marks it: the word _committer_ beside the STAMPs in th
 Point at the mark to see who committed it.
 _Show history_ lists the committer of each commit, and marks it in the same way.
 
+== A document in a journal of its own
+
+A document on a card is one window among the others of its journal, with a frame, a height and a scroll bar of its own.
+*Open in Own Journal*, in the Documents tray, shows the selected document in a journal of its own instead: a separate window that the document fills.
+That journal has no canvas of windows, and it is named after the document.
+A document that is already open is shown where it is, not opened a second time.
+
+The journal the document was opened from becomes its _partner journal_, named in the new journal's header.
+What you open from the document, such as a concept's window or a card, is placed in the partner journal.
+The header's menu shows the partner journal, or makes another open journal the partner.
+While a journal is partner to an open document, its sidebar has a _Document concepts_ tray, which lists what the document names; _Show_ finds a name in the document.
+
+In a journal of its own the Reading view grows with the window: beyond the document's measure the text takes most of the further room and the margins the rest.
+_Page layout_ can show two pages side by side there.
+
+The Komet Assistant does the same when you ask it to show a document in its own window.
+A document on a card is moved: its card closes and the document opens in a journal of its own.
+Nothing is written by this, and an edit you have not committed is still pending in the new window.
+
 == Documents saved only in this knowledge base
 
 A document saved only in this knowledge base has no file: the knowledge base contains its only copy.

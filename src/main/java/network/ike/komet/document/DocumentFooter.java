@@ -88,6 +88,28 @@ final class DocumentFooter {
     }
 
     /**
+     * What the footer names the two pages under the eye by, where the Page layout stands its sheets
+     * two to a row: "Pages 2–3 of 12", and for a document with front matter the folios as the
+     * pages print them and then their places, "Pages ii–iii, 2–3 of 196". A pair with a page
+     * that prints no number is named by its places alone.
+     *
+     * @param folios the folios of the pages
+     * @param left   the 0-based page on the left
+     * @param right  the 0-based page on the right
+     * @param pages  the page count
+     * @return the footer's text
+     */
+    static String pages(Folios folios, int left, int right, int pages) {
+        String place = (left + 1) + "–" + (right + 1) + " of " + pages;
+        if (!folios.frontMatter()) {
+            return "Pages " + place;
+        }
+        String first = folios.label(left);
+        String second = folios.label(right);
+        return first.isEmpty() || second.isEmpty() ? "Pages " + place : "Pages " + first + "–" + second + ", " + place;
+    }
+
+    /**
      * The pages a reader may ask to go to, as the pages print their numbers: "Page 1 to 12", or
      * for a document with front matter "Page i to xiii, then 1 to 183". Where the title page is
      * the only front matter, as in a document with a short abstract and no list, "Page i, then 1

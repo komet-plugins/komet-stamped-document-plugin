@@ -261,3 +261,22 @@
     -fx-background-insets: 0;
     -fx-padding: 0;
 }
+
+/*
+ * The card as the body of a journal: the journal's window is the frame, so the bar meets the window's
+ * edges square and the document stands on white to the window's edges.
+ */
+.stamped-document-journal {
+    -fx-background-color: white;
+}
+
+.stamped-document-journal .dynamic-card-toolbar {
+    -fx-background-insets: 0;
+    -fx-background-radius: 0;
+    -fx-border-radius: 0;
+}
+
+/* What Show in document marks: a highlight round the chip, the label or the block, until the person clicks in the document. */
+.stamped-document-shown {
+    -fx-effect: dropshadow(gaussian, #F5B301, 14, 0.75, 0, 0);
+}

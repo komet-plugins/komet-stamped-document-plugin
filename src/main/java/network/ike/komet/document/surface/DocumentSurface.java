@@ -96,6 +96,10 @@ public final class DocumentSurface extends BorderPane {
     private final HorizontalScroll horizontal = new HorizontalScroll();
     private int leftTracks;
     private int rightTracks;
+    /** The columns of every block's row: one set, so the rows follow the room together. */
+    private final ColumnConstraints leftColumn = new ColumnConstraints();
+    private final ColumnConstraints bodyColumn = new ColumnConstraints();
+    private final ColumnConstraints rightColumn = new ColumnConstraints();
     private Supplier<PrintSource> printSource;
     private final List<MarkdownRichText.Entry> turns = new ArrayList<>();
     /** Per-turn: index (into {@link #blocks}) of the turn's first block (its header). */
@@ -113,8 +117,9 @@ public final class DocumentSurface extends BorderPane {
      */
     public DocumentSurface(BlockFactory blockFactory) {
         this.blockFactory = blockFactory;
+        bodyColumn.setHgrow(Priority.ALWAYS);
         stack.getStyleClass().add("claude-doc-stack");
-        stack.setPadding(new Insets(8, 10, 8, 10));
+        stack.setPadding(new Insets(8, STACK_SIDE, 8, STACK_SIDE));
         stack.setFillWidth(true);
         scroll.setContent(stack);
         scroll.setFitToWidth(true);
@@ -153,6 +158,8 @@ public final class DocumentSurface extends BorderPane {
         });
         scroll.vvalueProperty().addListener((obs, was, is) -> lookSoon());
         scroll.viewportBoundsProperty().addListener((obs, was, is) -> lookSoon());
+        scroll.viewportBoundsProperty().addListener((obs, was, is) -> applyMeasure());
+        applyMeasure();
         // the reader's place is read on every scroll, and kept after every layout
         scroll.vvalueProperty().addListener((obs, was, is) -> notePlace());
         sceneProperty().addListener((obs, was, is) -> {
@@ -165,6 +172,58 @@ public final class DocumentSurface extends BorderPane {
                 is.addPostLayoutPulseListener(afterLayout);
             }
         });
+    }
+
+    // ── Measure ───────────────────────────────────────────────────────────
+
+    /** What the stacked blocks keep clear at either side. */
+    private static final double STACK_SIDE = 10;
+    /** The document's measure, the room at the blocks' sides included; none when not positive. */
+    private double measure = -1;
+
+    /**
+     * Sets the document's measure: the width its grid is laid out for at the grid's own proportions, as on
+     * a card. In room wider than this the body takes most of the further room and the margins the rest
+     * ({@link ReadingMeasure#shares}), so a document in a wide window has longer lines and wider margins,
+     * the body growing the more. A value that is not positive lets the blocks take all the room at the
+     * grid's proportions, as a ledger of source lines does.
+     *
+     * @param measure the width in points, the room at the blocks' sides included; not positive for none
+     */
+    public void setMeasure(double measure) {
+        this.measure = measure;
+        applyMeasure();
+    }
+
+    /** Shares the room between the blocks' body and their margins, as the measure and the margin tracks have it. */
+    private void applyMeasure() {
+        ReadingMeasure.Shares shares = ReadingMeasure.shares(scroll.getViewportBounds().getWidth(), measure, STACK_SIDE,
+                TRACKS, leftTracks, rightTracks);
+        Insets sides = new Insets(8, shares.rightSide(), 8, shares.leftSide());
+        if (!sides.equals(stack.getPadding())) {
+            stack.setPadding(sides);
+            // The header stands over the blocks' grid, so what it shows lines up with the margins below it.
+            header.setPadding(new Insets(0, shares.rightSide() - STACK_SIDE, 0, shares.leftSide() - STACK_SIDE));
+        }
+        share(leftColumn, shares.leftPercent());
+        share(bodyColumn, shares.bodyPercent());
+        share(rightColumn, shares.rightPercent());
+    }
+
+    private static void share(ColumnConstraints column, double percent) {
+        if (Math.abs(column.getPercentWidth() - percent) > 0.001) {
+            column.setPercentWidth(percent);
+        }
+    }
+
+    /**
+     * The part of the surface that scrolls, under its header: where the blocks are. A window that floats a
+     * control over the document floats it here, clear of what the header shows at its right end.
+     *
+     * @return the scrolling body
+     */
+    public Node bodyRegion() {
+        return scroll;
     }
 
     // ── Regions (dev-interaction-surface-family) ──────────────────────────
@@ -224,6 +283,7 @@ public final class DocumentSurface extends BorderPane {
     public void setMarginTracks(int left, int right) {
         this.leftTracks = Math.clamp(left, 0, TRACKS - 1);
         this.rightTracks = Math.clamp(right, 0, TRACKS - 1 - leftTracks);
+        applyMeasure();
     }
 
     /**
@@ -878,18 +938,17 @@ public final class DocumentSurface extends BorderPane {
         GridPane row = new GridPane();
         row.getStyleClass().add(ROW_STYLE);
         row.setHgap(ROW_GAP);
-        ColumnConstraints left = new ColumnConstraints();
-        ColumnConstraints body = new ColumnConstraints();
         if (slot) {
+            // the mark's column is as narrow as the mark, and the body takes what it and the right margin leave
+            ColumnConstraints left = new ColumnConstraints();
             left.setHgrow(Priority.NEVER);
+            ColumnConstraints body = new ColumnConstraints();
+            body.setHgrow(Priority.ALWAYS);
+            row.getColumnConstraints().addAll(left, body, rightColumn);
         } else {
-            left.setPercentWidth(100.0 * leftTracks / TRACKS);
-            body.setPercentWidth(100.0 * (TRACKS - leftTracks - rightTracks) / TRACKS);
+            // the surface's own columns, which every row shares: they follow the room and the measure together
+            row.getColumnConstraints().addAll(leftColumn, bodyColumn, rightColumn);
         }
-        body.setHgrow(Priority.ALWAYS);
-        ColumnConstraints right = new ColumnConstraints();
-        right.setPercentWidth(100.0 * rightTracks / TRACKS);
-        row.getColumnConstraints().addAll(left, body, right);
         if (block.leftMarginalia() != null) {
             row.add(block.leftMarginalia(), 0, 0);
             GridPane.setValignment(block.leftMarginalia(), javafx.geometry.VPos.TOP);

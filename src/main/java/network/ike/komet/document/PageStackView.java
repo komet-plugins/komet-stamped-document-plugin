@@ -19,14 +19,18 @@ import javafx.beans.property.ReadOnlyIntegerProperty;
 import javafx.beans.property.ReadOnlyIntegerWrapper;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.scene.Group;
 import javafx.scene.Node;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.layout.HBox;
 import javafx.scene.layout.Pane;
 import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.shape.Line;
 import javafx.scene.shape.Rectangle;
+import javafx.scene.transform.Scale;
 import network.ike.komet.document.surface.print.settings.MarginPreset;
 import network.ike.komet.document.surface.print.settings.PageNumberPlacement;
 import network.ike.komet.document.surface.print.settings.PrintSettings;
@@ -34,6 +38,7 @@ import network.ike.komet.document.surface.print.settings.PrintSettings;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
 
 /**
  * The Page layout view's pages, stacked in one continuous vertical scroll like a PDF viewer's
@@ -46,12 +51,21 @@ import java.util.Optional;
  * it is far from it, so a long document costs as much as the few pages in view plus the pages
  * once passed. The page under the reader's eye is a property the card's footer shows;
  * a jump to a page scrolls.
+ *
+ * <p>The sheets stand one to a row, or two to a row as a book lies open ({@link #setTwoAcross}):
+ * the first page alone on the right, then each even page on the left with the odd page after it
+ * on the right. A pair wider than its room is drawn smaller to fit, down to
+ * {@link #LEAST_ZOOM}; it is never drawn larger than a point per pixel.
  */
 public final class PageStackView extends ScrollPane {
 
     /** The gap between sheets, in points. */
     static final double GAP = 18;
-    /** How many sheets beyond the visible ones are kept built on either side. */
+    /** The gap between the two sheets of a pair, in points: a book's pages meet at its spine. */
+    static final double SPINE = 2;
+    /** The least a pair of sheets is drawn at to fit its room; in less room than that the stack scrolls sideways. */
+    static final double LEAST_ZOOM = 0.5;
+    /** How many rows of sheets beyond the visible ones are kept built on either side. */
     private static final int KEEP = 2;
 
     /**
@@ -144,6 +158,11 @@ public final class PageStackView extends ScrollPane {
     private final double pageHeight;
     private final String runningHead;
     private final VBox stack = new VBox(GAP);
+    /** The stack as it is drawn: in a group, so the scroll pane scrolls the stack's drawn size. */
+    private final StackPane ground = new StackPane(new Group(stack));
+    private boolean twoAcross;
+    /** What the stack is drawn at: 1, or less for a pair of sheets wider than its room. */
+    private double zoom = 1;
     private final List<Pane> sheets = new ArrayList<>();
     private final List<Boolean> built = new ArrayList<>();
     private final ReadOnlyIntegerWrapper currentPage = new ReadOnlyIntegerWrapper(0);
@@ -165,13 +184,61 @@ public final class PageStackView extends ScrollPane {
         stack.setAlignment(Pos.TOP_CENTER);
         stack.setPadding(new Insets(GAP, GAP, GAP, GAP));
         stack.setFillWidth(false);
-        setContent(stack);
+        ground.setAlignment(Pos.TOP_CENTER);
+        setContent(ground);
         setFitToWidth(true);
         setPannable(false);
         setHbarPolicy(ScrollBarPolicy.AS_NEEDED);
         setVbarPolicy(ScrollBarPolicy.ALWAYS);                    // as the Source and Reading views have it: the card keeps one height
         vvalueProperty().addListener((obs, was, is) -> viewportMoved());
-        viewportBoundsProperty().addListener((obs, was, is) -> viewportMoved());
+        viewportBoundsProperty().addListener((obs, was, is) -> {
+            fit();
+            viewportMoved();
+        });
+    }
+
+    /**
+     * Stands the sheets two to a row, as a book lies open, or one to a row. The reader stays at the
+     * line they were at.
+     *
+     * @param two whether the sheets stand two to a row
+     */
+    void setTwoAcross(boolean two) {
+        if (two == twoAcross) {
+            return;
+        }
+        Optional<Anchor> place = anchor();
+        twoAcross = two;
+        if (content != null) {
+            arrange();
+            fit();
+            place.ifPresent(this::restore);
+            viewportMoved();
+        }
+    }
+
+    /** @return whether the sheets stand two to a row */
+    boolean isTwoAcross() {
+        return twoAcross;
+    }
+
+    /** @return what the stack is drawn at: 1 for a point per pixel, less for a pair drawn smaller to fit its room */
+    double zoom() {
+        return zoom;
+    }
+
+    /**
+     * The page that stands beside a page in its row.
+     *
+     * @param page the 0-based page
+     * @return the other page of its pair; none for a page alone in its row
+     */
+    OptionalInt facing(int page) {
+        if (!twoAcross || page <= 0 || page >= sheets.size()) {
+            return OptionalInt.empty();
+        }
+        int other = page % 2 == 1 ? page + 1 : page - 1;
+        return other < sheets.size() ? OptionalInt.of(other) : OptionalInt.empty();
     }
 
     /** Shows content: rebuilds the sheets, keeping the scroll position's page where it still exists. */
@@ -179,7 +246,6 @@ public final class PageStackView extends ScrollPane {
         this.content = content;
         sheets.clear();
         built.clear();
-        stack.getChildren().clear();
         for (int p = 0; p < content.pageCount(); p++) {
             Pane sheet = new Pane();
             sheet.setId("stampedDocumentPage" + (p + 1));
@@ -190,9 +256,59 @@ public final class PageStackView extends ScrollPane {
             sheet.setClip(new Rectangle(pageWidth, pageHeight));
             sheets.add(sheet);
             built.add(false);
-            stack.getChildren().add(sheet);
         }
+        arrange();
+        fit();
         viewportMoved();
+    }
+
+    /** Stands the sheets in the stack: one to a row, or two, the first page alone on the right. */
+    private void arrange() {
+        for (Node row : stack.getChildren()) {
+            if (row instanceof HBox pair) {
+                pair.getChildren().clear();                       // a sheet has one parent: it leaves its old row first
+            }
+        }
+        stack.getChildren().clear();
+        if (!twoAcross) {
+            stack.getChildren().addAll(sheets);
+            return;
+        }
+        for (int row = 0; row <= rowOf(sheets.size() - 1); row++) {
+            int right = 2 * row;
+            HBox pair = new HBox(SPINE, side(right - 1), side(right));
+            pair.getStyleClass().add("stamped-page-pair");
+            stack.getChildren().add(pair);
+        }
+    }
+
+    /** A sheet, or where a sheet would be: a row keeps its two places, so a page alone stands on its own side. */
+    private Node side(int page) {
+        if (page >= 0 && page < sheets.size()) {
+            return sheets.get(page);
+        }
+        Region none = new Region();
+        none.setMinSize(pageWidth, pageHeight);
+        none.setPrefSize(pageWidth, pageHeight);
+        none.setMaxSize(pageWidth, pageHeight);
+        return none;
+    }
+
+    /** Draws a pair of sheets as large as its room allows, and never larger than a point per pixel. */
+    private void fit() {
+        double room = getViewportBounds().getWidth();
+        double across = 2 * pageWidth + SPINE + 2 * GAP;
+        double wanted = twoAcross && room > 0 && across > room ? Math.max(LEAST_ZOOM, room / across) : 1;
+        if (wanted == zoom) {
+            return;
+        }
+        Optional<Anchor> place = anchor();
+        zoom = wanted;
+        stack.getTransforms().clear();
+        if (zoom != 1) {
+            stack.getTransforms().add(new Scale(zoom, zoom, 0, 0));
+        }
+        place.ifPresent(this::restore);
     }
 
     /** @return the 0-based page under the reader's eye: the one at the upper third of the viewport */
@@ -220,15 +336,15 @@ public final class PageStackView extends ScrollPane {
      *
      * @param page   the 0-based page
      * @param y      the point's distance from the page's top edge
-     * @param offset where it lands in the viewport, from the top
+     * @param offset where it lands in the viewport, from the top, in the page's own points
      */
     void scrollTo(int page, double y, double offset) {
         if (sheets.isEmpty()) {
             return;
         }
         layout();
-        double target = sheetTop(page) + y - offset;
-        double scrollable = stack.getHeight() - getViewportBounds().getHeight();
+        double target = (sheetTop(page) + y - offset) * zoom;
+        double scrollable = stack.getHeight() * zoom - getViewportBounds().getHeight();
         setVvalue(scrollable <= 0 ? 0 : Math.clamp(target / scrollable, 0, 1));
         viewportMoved();
     }
@@ -239,7 +355,7 @@ public final class PageStackView extends ScrollPane {
             return Optional.empty();
         }
         double top = viewportTop();
-        for (int p = Math.max(0, pageAt(top)); p < sheets.size(); p++) {
+        for (int p = firstOfRow(Math.max(0, rowAt(top))); p < sheets.size(); p++) {
             double sheetTop = sheetTop(p);
             for (Place place : content.places(p)) {
                 double lineTop = sheetTop + place.top();
@@ -280,17 +396,28 @@ public final class PageStackView extends ScrollPane {
 
     // ── sheets ────────────────────────────────────────────────────────────────
 
-    private double sheetTop(int page) {
-        return stack.getPadding().getTop() + page * (pageHeight + GAP);
+    /** @return the row a page stands in: its own, or with two to a row the first page's and then a row to each pair */
+    private int rowOf(int page) {
+        return twoAcross ? (page + 1) / 2 : page;
     }
 
-    private int pageAt(double y) {
+    /** @return the first page of a row */
+    private int firstOfRow(int row) {
+        return twoAcross ? Math.max(0, 2 * row - 1) : row;
+    }
+
+    private double sheetTop(int page) {
+        return stack.getPadding().getTop() + rowOf(page) * (pageHeight + GAP);
+    }
+
+    private int rowAt(double y) {
         return (int) Math.floor((y - stack.getPadding().getTop()) / (pageHeight + GAP));
     }
 
+    /** @return the viewport's top edge, in the stack's own points whatever it is drawn at */
     private double viewportTop() {
-        double scrollable = Math.max(0, stack.getHeight() - getViewportBounds().getHeight());
-        return getVvalue() * scrollable;
+        double scrollable = Math.max(0, stack.getHeight() * zoom - getViewportBounds().getHeight());
+        return getVvalue() * scrollable / zoom;
     }
 
     /** Builds the sheets near the viewport, drops the far ones, and names the page under the eye. */
@@ -299,11 +426,12 @@ public final class PageStackView extends ScrollPane {
             return;
         }
         double top = viewportTop();
-        double height = Math.max(1, getViewportBounds().getHeight());
-        int first = Math.clamp(pageAt(top), 0, sheets.size() - 1);
-        int last = Math.clamp(pageAt(top + height), 0, sheets.size() - 1);
+        double height = Math.max(1, getViewportBounds().getHeight() / zoom);
+        int rows = rowOf(sheets.size() - 1);
+        int first = Math.clamp(rowAt(top), 0, rows);
+        int last = Math.clamp(rowAt(top + height), 0, rows);
         for (int p = 0; p < sheets.size(); p++) {
-            boolean near = p >= first - KEEP && p <= last + KEEP;
+            boolean near = rowOf(p) >= first - KEEP && rowOf(p) <= last + KEEP;
             if (near && !built.get(p)) {
                 build(p);
             } else if (!near && built.get(p)) {
@@ -311,7 +439,7 @@ public final class PageStackView extends ScrollPane {
                 built.set(p, false);
             }
         }
-        int eye = Math.clamp(pageAt(top + height / 3), 0, sheets.size() - 1);
+        int eye = firstOfRow(Math.clamp(rowAt(top + height / 3), 0, rows));
         if (eye != currentPage.get()) {
             currentPage.set(eye);
         }

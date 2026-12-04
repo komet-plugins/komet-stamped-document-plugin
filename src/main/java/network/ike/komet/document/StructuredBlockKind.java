@@ -178,6 +178,47 @@ public interface StructuredBlockKind {
         return Optional.empty();
     }
 
+    /** What a token of a block names. */
+    enum Naming {
+        /** A concept. */
+        CONCEPT,
+        /** Something stated with a value, named by a sentence: a finding, a parameter of a decision. */
+        STATEMENT,
+        /** Words a statement uses where it needs a concept and has none yet: {@code candidate[label] disp=PENDING}. */
+        CANDIDATE
+    }
+
+    /**
+     * Something a block names with a token, {@code k:Key[label] @id=identifier}. A block names its
+     * concepts and its statements with the same token, and only its kind knows which is which.
+     *
+     * @param naming     whether the token names a concept or a statement
+     * @param identifier what follows {@code @id=}: a symbol of the document's own, or an identifier of a
+     *                   component; empty for a candidate, which has none
+     * @param label      the words between the brackets; empty where the token only refers to what
+     *                   another line names
+     * @param publicId   the component's public id, when the identifier is one, UUIDs or a SNOMED CT
+     *                   identifier; empty for a symbol, whose identity derives from its name
+     * @param value      for a statement, its value as the block writes it, such as {@code [0.3,0.7]};
+     *                   or {@code anf:name}, the anf block of the document that states it; for a
+     *                   candidate, the field it stands in and its disposition in words, such as
+     *                   {@code topic, pending}; empty for a concept, and for a statement whose value the
+     *                   block does not give
+     */
+    record Named(Naming naming, String identifier, String label, Optional<dev.ikm.tinkar.common.id.PublicId> publicId, String value) {
+    }
+
+    /**
+     * What a block of this kind names, in the order it names it. A kind whose blocks name nothing, or
+     * whose names a document's list of concepts should not show, answers nothing.
+     *
+     * @param source the block's source
+     * @return the concepts and the statements the block names; none by default
+     */
+    default List<Named> named(Source source) {
+        return List.of();
+    }
+
     /**
      * The kind's name as the surface's Insert menu shows it: its name with a capital first letter.
      *

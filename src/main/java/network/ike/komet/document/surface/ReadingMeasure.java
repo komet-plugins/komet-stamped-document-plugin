@@ -44,6 +44,92 @@ public final class ReadingMeasure {
     }
 
     /**
+     * The width of a document's surface on a card: its twelve-track grid. It is the least a document is
+     * laid out for at the grid's own proportions; in room wider than this its body and its margins share
+     * the further room ({@link #shares}).
+     *
+     * @param base the surface's base font size
+     * @return the surface's width, in points
+     */
+    public static double documentSurface(double base) {
+        return DOCUMENT_EMS * base;
+    }
+
+    /**
+     * Of the room a document is given beyond its measure, the part its two margins take between them. The
+     * body takes the rest, so the text grows with the window and the margins grow less: room for a comment
+     * beside the text, without the text giving up most of what the window added.
+     */
+    public static final double MARGIN_SHARE = 0.25;
+
+    /**
+     * How a document's room is shared across it, in points from left to right: the clear room at the left,
+     * the left margin's column, the body's, the right margin's, and the clear room at the right. The gaps
+     * between the columns are counted in the columns.
+     *
+     * @param leftSide  what is kept clear at the left of the blocks
+     * @param left      the left margin's column, 0 when the document has none
+     * @param body      the body's column
+     * @param right     the right margin's column, 0 when the document has none
+     * @param rightSide what is kept clear at the right of the blocks
+     */
+    public record Shares(double leftSide, double left, double body, double right, double rightSide) {
+
+        /** @return the blocks' row: the two margins and the body */
+        public double row() {
+            return left + body + right;
+        }
+
+        /** @return the left margin's part of the row, in hundredths */
+        public double leftPercent() {
+            return row() <= 0 ? 0 : 100 * left / row();
+        }
+
+        /** @return the body's part of the row, in hundredths */
+        public double bodyPercent() {
+            return row() <= 0 ? 100 : 100 * body / row();
+        }
+
+        /** @return the right margin's part of the row, in hundredths */
+        public double rightPercent() {
+            return row() <= 0 ? 0 : 100 * right / row();
+        }
+    }
+
+    /**
+     * Shares a document's room between its body and its margins. In room no wider than the measure, or with
+     * no measure, the blocks take the room less a little at either side, and the margins are the tracks of
+     * the twelve-track grid they were given. In room wider than the measure the grid stands as it does at
+     * the measure and the further room is shared: {@link #MARGIN_SHARE} of it to the two margins, half
+     * each, and the rest to the body. A side with no margin column takes its half as clear room, so the
+     * body stands where it would with the column there.
+     *
+     * @param room        the width the document is given
+     * @param measure     the document's measure, the room at the blocks' sides included; not positive for none
+     * @param side        what the blocks keep clear at either side
+     * @param tracks      the grid's track count
+     * @param leftTracks  the left margin's tracks, 0 for none
+     * @param rightTracks the right margin's tracks, 0 for none
+     * @return the shares, which add up to the room
+     */
+    public static Shares shares(double room, double measure, double side, int tracks, int leftTracks, int rightTracks) {
+        int bodyTracks = tracks - leftTracks - rightTracks;
+        if (measure <= 0 || room <= measure) {
+            // a room not yet laid out is given a row all the same, so its columns have the grid's proportions
+            double row = Math.max(tracks, room - 2 * side);
+            return new Shares(side, row * leftTracks / tracks, row * bodyTracks / tracks, row * rightTracks / tracks, side);
+        }
+        double grid = measure - 2 * side;
+        double further = room - measure;
+        double margin = Math.floor(further * MARGIN_SHARE / 2);
+        double left = leftTracks > 0 ? grid * leftTracks / tracks + margin : 0;
+        double right = rightTracks > 0 ? grid * rightTracks / tracks + margin : 0;
+        double leftSide = side + (leftTracks > 0 ? 0 : margin);
+        double rightSide = side + (rightTracks > 0 ? 0 : margin);
+        return new Shares(leftSide, left, room - leftSide - left - right - rightSide, right, rightSide);
+    }
+
+    /**
      * The width of an assistant card's window beside a document.
      *
      * @param base the surface's base font size

@@ -59,6 +59,9 @@ module komet.stamped.document {
     provides network.ike.komet.document.StructuredBlockKind
             with network.ike.komet.document.diagram.DiagramBlockKind;
 
+    // The way one concept a document names is written ahead of its block, which the plugin that writes concepts provides.
+    uses network.ike.komet.document.DocumentConceptWriter;
+
     // Journal "+" menu entry.
     provides dev.ikm.komet.layout_engine.host.KlCardProvider
             with network.ike.komet.document.StampedDocumentCard.Factory;
@@ -82,6 +85,8 @@ module komet.stamped.document {
     // The Documents tray of the sidebar.
     provides dev.ikm.komet.layout.tray.KlSidebarTrayProvider
             with network.ike.komet.document.DocumentNavigatorTrayProvider;
+    provides dev.ikm.komet.layout.body.KlJournalBodyProvider
+            with network.ike.komet.document.DocumentJournalBody.Provider;
     // The plugin's help book (AsciiDoc under META-INF/komet-help) and the viewer that renders
     // AsciiDoc help, for this book and every other a plugin carries.
     provides dev.ikm.komet.layout.help.KlHelpProvider

@@ -176,6 +176,8 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
     /** Whether the Repository panel stands open on this card. */
     private static final String PREF_REPOSITORY_OPEN = "network.ike.komet.document.repositoryOpen";
     private static final String PREF_GRAPH_MODE = "network.ike.komet.document.graphMode";
+    /** How the Page layout's sheets stand in a document that fills a journal: one to a row, or two. */
+    private static final String PREF_PAGES_ACROSS = "network.ike.komet.document.pagesAcross";
     /** Whether the Graph view's Elements mode shows stored sentences as nodes (IKE-Network/ike-issues#1313). */
     private static final String PREF_GRAPH_SENTENCES = "network.ike.komet.document.graphSentences";
     /** In the Layer menu: sentences as nodes in Elements mode, or flattened into mixed content. */
@@ -278,6 +280,8 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
     private static final double LABELED_TOOLBAR_WIDTH = 860;
     /** The same, while the Graph view's modes are on the toolbar too. */
     private static final double LABELED_TOOLBAR_WIDTH_WITH_MODES = 1120;
+    /** The same, while the Page layout's one-page and two-pages switch is on the toolbar too. */
+    private static final double LABELED_TOOLBAR_WIDTH_WITH_PAGES = 1200;
     /** The three views as one segmented control: exactly one selected, arrow keys move it. */
     private final SegmentedControl<DocumentSurfaceView.View> views = new SegmentedControl<>(
             List.of(DocumentSurfaceView.View.SOURCE, DocumentSurfaceView.View.READING, DocumentSurfaceView.View.PAGE_LAYOUT, DocumentSurfaceView.View.GRAPH),
@@ -331,6 +335,38 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                 case HISTORY -> "mdi2h-history";
                 case DOCBOOK -> "mdi2f-format-section";
             });
+    /** How the Page layout's sheets stand: one to a row, or two to a row as a book lies open. */
+    enum PagesAcross { ONE, TWO }
+
+    /**
+     * The Page layout's two ways of standing its sheets as one segmented control, on the toolbar while the
+     * pages are shown in a document that fills a journal: a card is too narrow for two sheets.
+     */
+    private final SegmentedControl<PagesAcross> across = new SegmentedControl<>(
+            List.of(PagesAcross.ONE, PagesAcross.TWO),
+            a -> switch (a) {
+                case ONE -> "One page";
+                case TWO -> "Two pages";
+            },
+            a -> switch (a) {
+                case ONE -> "The pages one under another";
+                case TWO -> "The pages two to a row, as a book lies open: the first page alone on the right. A pair wider than the window is drawn smaller to fit";
+            },
+            a -> switch (a) {
+                case ONE -> "stampedDocumentOnePage";
+                case TWO -> "stampedDocumentTwoPages";
+            },
+            a -> switch (a) {
+                case ONE -> "mdi2f-file-outline";
+                case TWO -> "mdi2b-book-open-blank-variant";
+            });
+    /** The concepts the shown document names, in the order it first names them: what a partner journal lists. */
+    private final javafx.collections.ObservableList<dev.ikm.komet.layout.body.KlNamedConcept> namedConcepts =
+            javafx.collections.FXCollections.observableArrayList();
+    /** Advanced at each reading of the named concepts; an older reading is dropped. */
+    private int namedGeneration;
+    /** The last reading of what the shown document names: the listed concepts, and what the blocks call theirs. */
+    private DocumentConcepts.Reading namedReading = DocumentConcepts.Reading.NONE;
     /** Each member's history, read once per open while the History mode asks for it. */
     private final Map<String, DocumentHistory> histories = new HashMap<>();
     /** What the store says each node of the graph is, read once per open as the Graph view asks. */
@@ -430,6 +466,108 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
     @Override
     protected String cardTitle() {
         return CARD_NAME;
+    }
+
+    // ── as the body of a journal ──────────────────────────────────────────────
+
+    /**
+     * Whether this card is the body of a journal ({@link DocumentJournalBody}) rather than a card on a
+     * journal's canvas. The journal's window is then the document's frame: the card has no tab, no outline
+     * and no height of its own, its toolbar is the window's document bar, and the Reading view keeps the
+     * document to its measure in the middle of the window.
+     */
+    private boolean bodyMode;
+
+    /**
+     * Makes the card that is a journal's body, restored from the node when the journal has shown it before.
+     *
+     * @param bodyNode     the journal body's preferences node; the card's own node is its child
+     * @param journalTopic the journal's event topic
+     * @return the card, to be bound once its parent context is seeded
+     */
+    static StampedDocumentCard forBody(KometPreferences bodyNode, UUID journalTopic) {
+        boolean saved;
+        try {
+            saved = bodyNode.nodeExists(StampedDocumentCard.class.getSimpleName());
+        } catch (java.util.prefs.BackingStoreException e) {
+            throw new IllegalStateException("Could not read the document journal's preferences", e);
+        }
+        Factory factory = new Factory();
+        StampedDocumentCard card = (StampedDocumentCard) (saved ? factory.restoreCard(bodyNode) : factory.createCard(bodyNode, journalTopic));
+        card.setJournalTopic(journalTopic);
+        card.bodyMode = true;
+        // The journal hides its body and shows it again; the card keeps its settings either way.
+        card.keepPreferencesWhenDetached();
+        card.fxObject().getStyleClass().remove("dynamic-card-root");
+        card.fxObject().getStyleClass().add("stamped-document-journal");
+        card.body.getStyleClass().remove("dynamic-card-body");
+        return card;
+    }
+
+    /**
+     * Opens the file a new journal was made to show, in the Reading view, and has the card remember that
+     * view: the choice is made before the card is built, when nothing yet records it.
+     *
+     * @param file the file
+     */
+    void openFirst(Path file) {
+        preferences().put(PREF_VIEW, DocumentSurfaceView.View.READING.name());
+        openReading(file);
+    }
+
+    /**
+     * As {@link #openFirst(Path)}, for a document the knowledge base contains, named by its ID.
+     *
+     * @param document the document's ID
+     */
+    void openFirst(PublicId document) {
+        preferences().put(PREF_VIEW, DocumentSurfaceView.View.READING.name());
+        openReading(document);
+    }
+
+    /** @return whether this card fills a journal of its own rather than standing on a journal's canvas */
+    public boolean fillsJournal() {
+        return bodyMode;
+    }
+
+    /**
+     * Closes this card's window on its journal's canvas, as its close control does. The document, and any
+     * uncommitted edit of it, stay in the knowledge base. A card that fills a journal has no window of its
+     * own to close, and stays.
+     */
+    public void closeWindow() {
+        if (!bodyMode) {
+            requestClose();
+        }
+    }
+
+    /** @return the part of the card under its bars, where the document is: the journal floats its assistant button over its corner */
+    javafx.scene.Node documentRegion() {
+        return documentArea == null ? center : documentArea.surface().bodyRegion();
+    }
+
+    /** As a journal's body the card is not a window on a canvas: no move, no resize edges, no outline. */
+    @Override
+    protected boolean isWorkspaceWindow() {
+        return !bodyMode;
+    }
+
+    /** As a journal's body the card has no tab: the journal's window names the document. */
+    @Override
+    protected void contributeToHeader(VBox headerBox, javafx.scene.layout.Region toolBar) {
+        if (bodyMode) {
+            fxObject().setTop(null);
+        }
+    }
+
+    /** As a journal's body, keeps the Reading view to the document's measure; the other views take the window. */
+    private void applyMeasure() {
+        if (bodyMode && documentArea != null) {
+            documentArea.surface().setMeasure(views.getValue() == DocumentSurfaceView.View.READING
+                    ? network.ike.komet.document.surface.ReadingMeasure.documentSurface(
+                            network.ike.komet.document.surface.MarkdownRichText.DEFAULT_BASE)
+                    : -1);
+        }
     }
 
     /** The card's help: the stamped-document topic of this plugin's own help book. */
@@ -707,9 +845,23 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             preferences().put(PREF_VIEW, is.name());
             syncPreferences();
             if (surface != null) {
+                applyMeasure();
                 surface.setView(is);
                 showCenter(is);
                 find(false);                                       // the matches are of the view shown
+            }
+        });
+        // A click in the document takes Show's marks away, as a click past a search's highlight does.
+        fxObject().addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, e -> clearShown());
+        across.setId("stampedDocumentPagesAcross");
+        across.setVisible(false);
+        across.setManaged(false);
+        across.valueProperty().addListener((obs, was, is) -> {
+            preferences().put(PREF_PAGES_ACROSS, is.name());
+            syncPreferences();
+            if (pageStack != null) {
+                pageStack.setTwoAcross(twoPages());
+                showPageIndicator();
             }
         });
         modes.setId("stampedDocumentGraphModes");
@@ -825,10 +977,11 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         overflow.getItems().addAll(new SeparatorMenuItem(), attributesMenu);
         fillAttributesMenu();
         // Nothing here settles a pending edit: that is the bar's, at the bottom of the card.
-        toolBar.getChildren().addAll(coordinateButton(), documents, views, modes, layerMenu, overflow);
+        toolBar.getChildren().addAll(coordinateButton(), documents, views, modes, across, layerMenu, overflow);
         // Names beside the icons while the card is wide enough for them; icons alone when it is not.
         fxObject().widthProperty().addListener((obs, was, is) -> labelToolbar());
         modes.visibleProperty().addListener((obs, was, is) -> labelToolbar());
+        across.visibleProperty().addListener((obs, was, is) -> labelToolbar());
         labelToolbar();
     }
 
@@ -855,10 +1008,12 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
 
     /** Shows each toolbar control's name beside its icon when the card is wide enough, its icon alone otherwise. */
     private void labelToolbar() {
-        double needed = modes.isVisible() ? LABELED_TOOLBAR_WIDTH_WITH_MODES : LABELED_TOOLBAR_WIDTH;
+        double needed = across.isVisible() ? LABELED_TOOLBAR_WIDTH_WITH_PAGES
+                : modes.isVisible() ? LABELED_TOOLBAR_WIDTH_WITH_MODES : LABELED_TOOLBAR_WIDTH;
         boolean compact = fxObject().getWidth() < needed;
         views.setCompact(compact);
         modes.setCompact(compact);
+        across.setCompact(compact);
         Icons.compact(layerMenu, compact);
         Icons.compact(overflow, compact);
     }
@@ -1339,6 +1494,12 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         if (views.getValue() != surface.view()) {
             surface.setView(views.getValue());
         }
+        String rememberedAcross = preferences().get(PREF_PAGES_ACROSS, "");
+        for (PagesAcross candidate : PagesAcross.values()) {
+            if (candidate.name().equals(rememberedAcross)) {
+                across.select(candidate);
+            }
+        }
         String rememberedMode = preferences().get(PREF_GRAPH_MODE, "");
         for (DocumentGraphView.Mode candidate : DocumentGraphView.Mode.values()) {
             if (candidate.name().equals(rememberedMode)) {
@@ -1392,7 +1553,12 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         center.getChildren().setAll(documentArea.fxObject());
         host.setCenter(center);
         host.setBottom(null);
-        host.setPrefHeight(BODY_HEIGHT);
+        if (bodyMode) {
+            host.setMinHeight(0);                                  // as tall as the journal's window
+        } else {
+            host.setPrefHeight(BODY_HEIGHT);
+        }
+        applyMeasure();
         documentArea.surface().setVerticalBarAlways(true);         // the bar stands in a card that does not shrink to a short document
         // On the card's root, not its body: the toolbar is part of the card's chrome, outside the
         // body, and was left in JavaFX's default look while the sheets sat on the body alone.
@@ -1642,6 +1808,16 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         Optional<String> known = anchors.entrySet().stream().filter(entry -> PublicId.equals(entry.getValue(), anchor))
                 .map(Map.Entry::getKey).findFirst();
         if (known.isPresent()) {
+            if (!known.get().equals(documents.getValue())) {
+                // A document opened by its ID once the chooser has its list: the chooser says its name,
+                // without opening it a second time.
+                listingShown = true;
+                try {
+                    documents.setValue(known.get());
+                } finally {
+                    listingShown = false;
+                }
+            }
             preferences().put(PREF_DOCUMENT, known.get());     // so the card reopens it, as it does a chosen one
             syncPreferences();
             return;
@@ -2025,6 +2201,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             // slower to read, as Rocks is, made that the usual case (IKE-Network/ike-issues#1313).
             showCenter(DocumentSurfaceView.View.GRAPH);
         }
+        readNamedConcepts();
         // a line that is shown twice, in an abstract and in the body, is one line: it is counted once
         int affirmed = (int) assembly.lines().stream().filter(l -> !l.affirmers().isEmpty()).map(StoredLine::nid).distinct().count();
         int references = assembly.references().values().stream().mapToInt(List::size).sum();
@@ -2122,6 +2299,8 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         showSettling(false);
         pageIndicator.setVisible(false);
         pageIndicator.setManaged(false);
+        across.setVisible(false);
+        across.setManaged(false);
         if (graphShown) {
             graph.show(assembly);
             showOverArea(graph.node());
@@ -2425,6 +2604,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         surface.beginLineCheck(pageGeometry.contentLeft());
         surface.layoutLines(greedyLayout, pageUnits);
         pageStack = new PageStackView(settings, dims[0], dims[1], runningHead());
+        pageStack.setTwoAcross(twoPages());
         pageStack.currentPageProperty().addListener((obs, was, is) -> showPageIndicator());
         pageStack.show(content());
         showOverArea(pageStack);
@@ -2432,6 +2612,9 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         host.setBottom(footer);
         pageIndicator.setVisible(true);
         pageIndicator.setManaged(true);
+        // with the pages, however they came to be shown: chosen, or remembered and built once the document was read
+        across.setVisible(bodyMode);
+        across.setManaged(bodyMode);
         showPageIndicator();
         surface.renderSelection();
         find(false);                                                   // the pages' units are built again: their matches are counted again
@@ -2604,9 +2787,266 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
 
     private void showPageIndicator() {
         if (pageStack != null) {
-            pageIndicator.setText(DocumentFooter.page(folios(), pageStack.currentPageProperty().get(), pageStack.pageCount())
-                    + (typstLayout == null ? "  ·  estimated" : ""));
+            int page = pageStack.currentPageProperty().get();
+            java.util.OptionalInt facing = pageStack.facing(page);
+            String place = facing.isPresent()
+                    ? DocumentFooter.pages(folios(), Math.min(page, facing.getAsInt()), Math.max(page, facing.getAsInt()), pageStack.pageCount())
+                    : DocumentFooter.page(folios(), page, pageStack.pageCount());
+            pageIndicator.setText(place + (typstLayout == null ? "  ·  estimated" : ""));
         }
+    }
+
+    /** @return the concepts the shown document names, in the order it first names them, kept current as it changes */
+    javafx.collections.ObservableList<dev.ikm.komet.layout.body.KlNamedConcept> namedConcepts() {
+        return javafx.collections.FXCollections.unmodifiableObservableList(namedConcepts);
+    }
+
+    /**
+     * Reads the concepts the shown document names, off the JavaFX thread: a block's name is looked up in
+     * the store. Only a document that fills a journal is asked, since only its partner journal lists them.
+     */
+    private void readNamedConcepts() {
+        if (!bodyMode || assembly == null) {
+            return;
+        }
+        int generation = ++namedGeneration;
+        DocumentAssembly read = assembly;
+        ViewCalculator view = view();
+        CompletableFuture.supplyAsync(() -> DocumentConcepts.read(read, name -> {
+                    try {
+                        return LocalConcepts.identity(name, view);
+                    } catch (RuntimeException storeCannotSay) {
+                        return dev.ikm.tinkar.common.id.PublicIds.of(LocalConcepts.uuid(name));
+                    }
+                }))
+                .whenCompleteAsync((reading, failure) -> {
+                    if (generation != namedGeneration) {
+                        return;                                    // a later reading is on its way
+                    }
+                    if (failure != null) {
+                        LOG.warn("Reading the concepts the document names failed", failure);
+                        return;
+                    }
+                    namedReading = reading;
+                    if (!reading.named().equals(namedConcepts)) {
+                        namedConcepts.setAll(reading.named());
+                    }
+                }, Platform::runLater);
+    }
+
+    /**
+     * Shows where the document names something: in the Reading view, where its name is drawn, with the
+     * find bar open on the name so the person can step through its other places. Asked again for the
+     * same name, it goes to the next place, and round to the first.
+     *
+     * @param named a concept or a statement the document names
+     * @return whether a place was shown
+     */
+    boolean showNamed(dev.ikm.komet.layout.body.KlNamedConcept named) {
+        if (surface == null || shown == null || named.name().isBlank()) {
+            return false;
+        }
+        if (views.getValue() == DocumentSurfaceView.View.PAGE_LAYOUT || views.getValue() == DocumentSurfaceView.View.GRAPH) {
+            views.select(DocumentSurfaceView.View.READING);            // the pages and the graph are not searched: the name is shown where the lines are text
+        }
+        boolean again = findBar.isVisible() && named.name().equals(findField.getText()) && !findMatches.isEmpty();
+        if (again) {
+            stepFind(1);
+            markShownSoon(named.name(), findMatches.get(findAt).blockIndex());
+            return true;
+        }
+        findBar.setVisible(true);
+        findBar.setManaged(true);
+        if (named.name().equals(findField.getText())) {
+            find(true);
+        } else {
+            findField.setText(named.name());                           // the bar finds its text as it changes
+        }
+        if (findMatches.isEmpty()) {
+            statusLine.setText("\u201c" + named.name() + "\u201d is not in the text of the Reading view: it may be in a part that is left out.");
+            return false;
+        }
+        findAt = 0;                                                    // from the top of the document, wherever the reader was
+        showFindMatch();
+        markShownSoon(named.name(), findMatches.get(findAt).blockIndex());
+        return true;
+    }
+
+    /** The style class of what Show marks on the page: a highlight that stays until the person clicks in the document. */
+    private static final String SHOWN_MARK = "stamped-document-shown";
+    /** What Show has marked. */
+    private final List<Node> shownMarks = new ArrayList<>();
+    /** Advanced at each marking; a marking that waited for its block to be drawn is dropped when another was asked for. */
+    private int shownGeneration;
+
+    /**
+     * Marks where a name is shown, once the block it is in has been scrolled to and drawn: the chips and
+     * the labels that show the name, or the block itself when its words are selected in its text or
+     * drawn in a figure. The mark stays until the person clicks in the document, as a search's does.
+     */
+    private void markShownSoon(String name, int blockIndex) {
+        clearShown();
+        int generation = ++shownGeneration;
+        markShown(name, blockIndex, generation, 6);
+    }
+
+    private void markShown(String name, int blockIndex, int generation, int tries) {
+        javafx.animation.PauseTransition wait = new javafx.animation.PauseTransition(javafx.util.Duration.millis(220));
+        wait.setOnFinished(e -> {
+            if (generation != shownGeneration || documentArea == null) {
+                return;
+            }
+            Node within = blockIndex >= 0 && blockIndex < documentArea.surface().blockCount()
+                    ? documentArea.surface().block(blockIndex).stackNode() : null;
+            if (within == null || within.getScene() == null) {
+                if (tries > 0) {
+                    markShown(name, blockIndex, generation, tries - 1);   // far from where the reader was: the block is not drawn yet
+                }
+                return;
+            }
+            List<Node> marks = new ArrayList<>();
+            collectShown(within, LocalConcepts.normal(name), marks);
+            if (marks.isEmpty()) {
+                marks.add(within);
+            }
+            for (Node mark : marks) {
+                mark.getStyleClass().add(SHOWN_MARK);
+            }
+            shownMarks.addAll(marks);
+        });
+        wait.play();
+    }
+
+    /** Takes the marks away: the person has clicked past them, or something else is to be shown. */
+    private void clearShown() {
+        shownGeneration++;
+        for (Node mark : shownMarks) {
+            mark.getStyleClass().remove(SHOWN_MARK);
+        }
+        shownMarks.clear();
+    }
+
+    /** The chips and the labels under a node that show a name. A text area's words are selected where they are, not marked here. */
+    private static void collectShown(Node node, String wanted, List<Node> marks) {
+        if (node instanceof dev.ikm.komet.framework.controls.KonceptBadge) {
+            if (showsName(node, wanted, true)) {
+                marks.add(node);
+            }
+            return;
+        }
+        if (node instanceof jfx.incubator.scene.control.richtext.RichTextArea) {
+            return;
+        }
+        if (node instanceof javafx.scene.control.Labeled labeled) {
+            if (says(labeled.getText(), wanted, false)) {
+                marks.add(labeled);
+            }
+            return;
+        }
+        if (node instanceof javafx.scene.text.Text text) {
+            if (says(text.getText(), wanted, false)) {
+                marks.add(text);
+            }
+            return;
+        }
+        if (node instanceof javafx.scene.Parent parent) {
+            for (Node child : parent.getChildrenUnmodifiable()) {
+                collectShown(child, wanted, marks);
+            }
+        }
+    }
+
+    /** Whether a text under a node is the name, or the name cut short as a narrow chip shows it. */
+    private static boolean showsName(Node node, String wanted, boolean whole) {
+        if (node instanceof javafx.scene.text.Text text) {
+            return says(text.getText(), wanted, whole);
+        }
+        if (node instanceof javafx.scene.control.Labeled labeled && says(labeled.getText(), wanted, whole)) {
+            return true;
+        }
+        if (node instanceof javafx.scene.Parent parent) {
+            for (Node child : parent.getChildrenUnmodifiable()) {
+                if (showsName(child, wanted, whole)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Whether a drawn text says a name: all of it when {@code whole}, else anywhere in it; a text cut short with an ellipsis says what it begins. */
+    private static boolean says(String drawn, String wanted, boolean whole) {
+        if (drawn == null || drawn.isBlank() || wanted.isEmpty()) {
+            return false;
+        }
+        String text = LocalConcepts.normal(drawn);
+        if (text.endsWith("\u2026") || text.endsWith("...")) {
+            String begun = text.replaceAll("(\u2026|\\.\\.\\.)$", "").strip();
+            return !begun.isEmpty() && wanted.startsWith(begun);
+        }
+        return whole ? text.equals(wanted) : text.contains(wanted);
+    }
+
+    /**
+     * Whether a concept the document names, or the complex concept that names a statement, can be
+     * written from here: a block names it, so its identity derives from its name; the knowledge base has none of that identity; the document is read as it
+     * stands now, not as of a past time; and a plugin provides the way a concept is written.
+     */
+    boolean canCreateNamed(dev.ikm.komet.layout.body.KlNamedConcept concept) {
+        return shown != null && shownAsOf == Long.MAX_VALUE && concept.kind() != dev.ikm.komet.layout.body.KlNamedConcept.Kind.CANDIDATE
+                && namedReading.blockName(concept).isPresent()
+                && !SemanticVersions.exists(concept.publicId(), view()) && DocumentConceptWriter.provided().isPresent();
+    }
+
+    /**
+     * Writes a concept the document's blocks name into the knowledge base, uncommitted, in the module the
+     * document is written in, else the edit's own: where a block writes the concepts it names. For a
+     * statement it writes the complex concept its sentence names, where complex concepts are written. The
+     * document is then read again, so its chips show the concept as the store now has it.
+     *
+     * @param concept the concept
+     * @return completes with a sentence for the person, or exceptionally with why it was not written
+     */
+    CompletableFuture<String> createNamed(dev.ikm.komet.layout.body.KlNamedConcept concept) {
+        Optional<DocumentConcepts.BlockName> name = namedReading.blockName(concept);
+        Optional<DocumentConceptWriter> writer = DocumentConceptWriter.provided();
+        if (shown == null || name.isEmpty() || writer.isEmpty() || !canCreateNamed(concept)) {
+            return CompletableFuture.failedFuture(new IllegalStateException(writer.isEmpty()
+                    ? "No plugin here writes concepts." : "The document does not name this concept by a name of its own."));
+        }
+        PublicId anchor = shown.anchor();
+        long root = shown.root() == null ? 0 : shown.root().nid();
+        EditCoordinateRecord edit = editCoordinate();
+        ViewCalculator view = view();
+        CompletableFuture<String> written = new CompletableFuture<>();
+        CompletableFuture.supplyAsync(() -> {
+                    if (concept.kind() == dev.ikm.komet.layout.body.KlNamedConcept.Kind.STATEMENT) {
+                        // a statement is named by a complex concept, written where complex concepts are
+                        return writer.get().writeComplex(concept.publicId(), name.get().fqn(), name.get().others(), view, edit);
+                    }
+                    long module = (root == 0 ? java.util.OptionalLong.empty() : StructuredBlocks.moduleOf(root, view))
+                            .orElse(edit.getDefaultModuleNid());
+                    return writer.get().write(concept.publicId(), name.get().fqn(), name.get().others(), view, edit, module);
+                })
+                .whenCompleteAsync((sentence, failure) -> {
+                    if (failure != null) {
+                        Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
+                        LOG.warn("Creating the concept '{}' the document names failed", name.get().fqn(), cause);
+                        written.completeExceptionally(cause);
+                        return;
+                    }
+                    LOG.info("Created the concept '{}' the document names: {}", name.get().fqn(), sentence);
+                    if (shown != null && PublicId.equals(shown.anchor(), anchor)) {
+                        open(anchor, sentence, null);                  // the chips are drawn again from what the store now has
+                    }
+                    written.complete(sentence);
+                }, Platform::runLater);
+        return written;
+    }
+
+    /** @return whether the Page layout stands its sheets two to a row: chosen, in a document that fills a journal */
+    private boolean twoPages() {
+        return bodyMode && across.getValue() == PagesAcross.TWO;
     }
 
     /** Go to page…: asks for a page number and scrolls the Page layout to it. */
