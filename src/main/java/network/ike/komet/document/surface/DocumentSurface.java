@@ -55,11 +55,14 @@ import java.util.function.Supplier;
  * unchanged. Non-virtualized by design for conversation-length documents (the {@code DynamicCard}
  * stack discipline); appends are incremental, and heavy nodes build lazily via their suppliers.
  *
- * <p><b>Accepted trade-off</b>: text selection is per-block — a drag cannot cross block
- * boundaries the way it crossed paragraphs in the single-area transcript. Whole-conversation
- * export lives in the host's Save action; a table carries its own copy affordance (the {@code
- * #596} interchange context menu) and a koncept-tree's chips drag. A surface-level
- * copy-turn/copy-document affordance is future work on the projection-flip slice.
+ * <p><b>Selection</b>: each block's text is an area with a selection of its own, so left to
+ * itself a drag does not cross block boundaries the way it crossed paragraphs in the single-area
+ * transcript. A host whose blocks read as one text, a conversation, asks for a selection that
+ * runs from block to block ({@link #setSelectAcrossBlocks}): a drag then selects on through the
+ * blocks it passes, a heading or a table whole, and Copy gives the text of them all. Either way,
+ * a drag past the top or the bottom of the view scrolls the view after it ({@code DragSelection}).
+ * Whole-conversation export lives in the host's Save action; a table carries its own copy
+ * affordance (the {@code #596} interchange context menu) and a koncept-tree's chips drag.
  *
  * <p>The surface is the Document surface of the family: a twelve-track grid whose named regions
  * are a <em>header</em> and a <em>footer</em> that stay put while the body scrolls, a
@@ -109,6 +112,8 @@ public final class DocumentSurface extends BorderPane {
     private BlockFactory blockFactory;
     /** The prose area holding the current find selection, for {@link #clearSelection()}. */
     private RichTextArea selectedArea;
+    /** The selection a reader drags: it scrolls the view after it, and may run from block to block. */
+    private final DragSelection dragSelection;
 
     /**
      * Creates an empty surface.
@@ -162,6 +167,8 @@ public final class DocumentSurface extends BorderPane {
         applyMeasure();
         // the reader's place is read on every scroll, and kept after every layout
         scroll.vvalueProperty().addListener((obs, was, is) -> notePlace());
+        // a selection dragged past the top or the bottom of the view scrolls the view after it
+        dragSelection = new DragSelection(scroll, stack, blocks, () -> !virtual);
         sceneProperty().addListener((obs, was, is) -> {
             if (was != null) {
                 was.removePreLayoutPulseListener(beforeLayout);
@@ -307,6 +314,7 @@ public final class DocumentSurface extends BorderPane {
      */
     public void setBlocks(List<DocumentBlock> document) {
         clearSelection();
+        dragSelection.forget();
         placeBlock = null;                                              // another document: its place is read at the next scroll
         stack.getChildren().clear();
         blocks.clear();
@@ -378,6 +386,8 @@ public final class DocumentSurface extends BorderPane {
         if (selectedArea != null) {
             clearSelection();
         }
+        dragSelection.clear();
+        dragSelection.forget();
         int kept = 0;
         int old = 0;
         int index = 0;
@@ -1029,6 +1039,7 @@ public final class DocumentSurface extends BorderPane {
             return;
         }
         clearSelection();
+        dragSelection.forget();
         int firstRemovedBlock = turnStarts.get(turnCount);
         stack.getChildren().remove(firstRemovedBlock, stack.getChildren().size());
         blocks.subList(firstRemovedBlock, blocks.size()).clear();
@@ -1466,12 +1477,36 @@ public final class DocumentSurface extends BorderPane {
         }
     }
 
-    /** Collapses the current find selection, if any. */
+    /** Collapses the current find selection, if any, and lets go of a selection that stands across blocks. */
     public void clearSelection() {
         if (selectedArea != null) {
             selectedArea.select(TextPos.ZERO);
             selectedArea = null;
         }
+        dragSelection.clear();
+    }
+
+    /**
+     * Whether a selection runs from block to block. Off, as it is at first, a selection stays in the
+     * block's text it was begun in. On, a drag that leaves that block selects on through the blocks it
+     * passes, a turn's heading among them, and Copy gives the text of them all; a drag may begin on a
+     * heading. For a surface whose blocks are all built: a document built as it is read keeps a
+     * selection within one block.
+     *
+     * @param across whether a selection runs from block to block
+     */
+    public void setSelectAcrossBlocks(boolean across) {
+        dragSelection.setAcross(across);
+    }
+
+    /**
+     * The text of the selection that stands across blocks, as Copy gives it: each block on lines of
+     * its own, in reading order.
+     *
+     * @return the text, or {@code null} when no selection stands across blocks
+     */
+    public String selectedText() {
+        return dragSelection.text();
     }
 
     // ── Internals ────────────────────────────────────────────────────────
@@ -1479,6 +1514,7 @@ public final class DocumentSurface extends BorderPane {
     /** Rebuilds every block from {@link #turns} through the current factory. */
     private void rebuild() {
         clearSelection();
+        dragSelection.forget();
         placeBlock = null;                                              // every block is built anew: the place is read at the next scroll
         stack.getChildren().clear();
         virtual = false;
@@ -1508,7 +1544,8 @@ public final class DocumentSurface extends BorderPane {
             if (!blocks.isEmpty()) {
                 VBox.setMargin(header, new Insets(TURN_SPACING, 0, 0, 0));
             }
-            DocumentBlock headerBlock = DocumentBlock.of(header, "");
+            // search leaves the header out, as its text is the question's, which follows it; a selection takes what it shows
+            DocumentBlock headerBlock = DocumentBlock.of(header, "").asHeading().withSelectionText(() -> shownText(header));
             blocks.add(headerBlock);
             stack.getChildren().add(stackNode(headerBlock));
         }
@@ -1570,6 +1607,7 @@ public final class DocumentSurface extends BorderPane {
     private Node exchangeHeader(MarkdownRichText.Entry turn, int headerIndex) {
         javafx.scene.control.Label arrow = new javafx.scene.control.Label("▾");
         arrow.setMinWidth(16);
+        arrow.getStyleClass().add(FOLD_MARK);
         int ordinal = exchangeHeaders.size() - 1;
         String generated = exchangeTitleProvider == null
                 ? null : exchangeTitleProvider.apply(ordinal);
@@ -1616,8 +1654,35 @@ public final class DocumentSurface extends BorderPane {
                 + " -fx-border-color: #b15c00 transparent transparent"
                 + " transparent; -fx-border-width: 0 0 0 0;"
                 + " -fx-background-radius: 4;");
-        header.setOnMouseClicked(e -> toggleExchange(headerIndex, arrow));
+        header.setOnMouseClicked(e -> {
+            if (e.isStillSincePress()) {                             // a drag that began here selects, and folds nothing
+                toggleExchange(headerIndex, arrow);
+            }
+        });
         return header;
+    }
+
+    /** The style class of an exchange header's fold mark: no part of the header's text, so a selection neither fills nor copies it. */
+    private static final String FOLD_MARK = "claude-exchange-fold";
+
+    /** The text an exchange's header shows, less its fold mark: the prompt's number, its title, when it was asked. */
+    private static String shownText(Node header) {
+        StringBuilder text = new StringBuilder();
+        collectText(header, text);
+        return text.toString();
+    }
+
+    private static void collectText(Node node, StringBuilder text) {
+        if (node instanceof javafx.scene.control.Label label) {
+            String shown = label.getText();
+            if (shown != null && !shown.isBlank() && !label.getStyleClass().contains(FOLD_MARK)) {
+                text.append(text.isEmpty() ? "" : " ").append(shown.strip());
+            }
+        } else if (node instanceof javafx.scene.Parent parent) {
+            for (Node child : parent.getChildrenUnmodifiable()) {
+                collectText(child, text);
+            }
+        }
     }
 
     /** The exchange's content range: (header, next header or end). */

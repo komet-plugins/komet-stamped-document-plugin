@@ -53,6 +53,20 @@
 }
 
 /*
+ * A heading that a selection dragged across blocks takes whole: its labels in the fill a text area
+ * gives its selected text, so the fill follows the heading's words. An exchange's fold mark is no
+ * part of its words.
+ */
+.claude-doc-stack .label.doc-heading-selected,
+.claude-doc-stack .doc-heading-selected .label {
+    -fx-background-color: derive(-fx-accent, 70%);
+}
+
+.claude-doc-stack .doc-heading-selected .label.claude-exchange-fold {
+    -fx-background-color: transparent;
+}
+
+/*
  * A table in the Reading view: each row is a grid of its cells at the table's column widths, so
  * the columns line up down the table. Ruled between rows and between cells, the header row on a tint.
  */

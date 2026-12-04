@@ -47,6 +47,10 @@ public final class DocumentBlock {
     private boolean realized;
     /** Whether the block stays built while it is far from the viewport: a block being edited, for one. */
     private boolean pinned;
+    /** Whether the block is a heading: a turn's, an exchange's. */
+    private boolean heading;
+    /** What a selection that takes the block whole copies, or {@code null} for the plain text. */
+    private java.util.function.Supplier<String> selectionText;
 
     private DocumentBlock(Node node, String plainText, RichTextArea richText, StyledTextModel model, Node leftMarginalia, Node rightMarginalia) {
         this.node = node;
@@ -103,7 +107,50 @@ public final class DocumentBlock {
      * @return a block with the marginalia
      */
     public DocumentBlock withMarginalia(Node left, Node right) {
-        return new DocumentBlock(node, plainText, richText, model, left, right);
+        DocumentBlock with = new DocumentBlock(node, plainText, richText, model, left, right);
+        with.heading = heading;
+        with.selectionText = selectionText;
+        return with;
+    }
+
+    /**
+     * Marks this block as a heading, a turn's or an exchange's: a selection dragged across blocks
+     * may begin on it, and draws its labels as selected text is drawn.
+     *
+     * @return this block
+     */
+    public DocumentBlock asHeading() {
+        this.heading = true;
+        return this;
+    }
+
+    /**
+     * @return whether this block is a heading
+     */
+    public boolean isHeading() {
+        return heading;
+    }
+
+    /**
+     * Sets what a selection that takes this block whole copies, for a block whose text is not its
+     * plain-text projection: a heading that search leaves out, or one whose title is given later.
+     *
+     * @param text reads the text when it is copied
+     * @return this block
+     */
+    public DocumentBlock withSelectionText(java.util.function.Supplier<String> text) {
+        this.selectionText = text;
+        return this;
+    }
+
+    /**
+     * What a selection that takes this block whole copies.
+     *
+     * @return the text; never {@code null}
+     */
+    public String selectionText() {
+        String text = selectionText == null ? null : selectionText.get();
+        return text == null ? plainText() : text;
     }
 
     /**

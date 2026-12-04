@@ -226,10 +226,10 @@ public final class BlockFactory {
         label.setTextFill(roleColor(role));
         label.getStyleClass().add("doc-turn-header");
         if (turn.saidAt() == null) {
-            return DocumentBlock.of(label, role.label());
+            return DocumentBlock.of(label, role.label()).asHeading();
         }
         Label time = turnTime(turn.saidAt());
-        return DocumentBlock.of(heading(label, time), label.getText() + " " + time.getText());
+        return DocumentBlock.of(heading(label, time), label.getText() + " " + time.getText()).asHeading();
     }
 
     /**
