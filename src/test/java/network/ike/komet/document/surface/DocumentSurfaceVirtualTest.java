@@ -183,10 +183,32 @@ class DocumentSurfaceVirtualTest {
             return s;
         });
         // nothing moves and nothing is asked of the window: the blocks in view come to their own height by themselves
-        Thread.sleep(600);
+        double height = heightOnceNear(surface, 0, 60);
         assertTrue(onFx(() -> surface.block(0).isRealized()));
-        assertEquals(60, onFx(() -> surface.block(0).stackNode().getBoundsInParent().getHeight()), 1,
+        assertEquals(60, height, 1,
                 "a built block stands at its own height soon after it is built, and not at its stand-in's until the next scroll");
+    }
+
+    /** The longest a block is waited for to come to a height. */
+    private static final long HEIGHT_WAIT_MILLIS = 10_000;
+
+    /**
+     * Waits for a block to stand near a height, and answers the height it stands at: the height
+     * waited for, or, when the wait runs out, the height the block was left at. The wait only reads
+     * the height. It lays nothing out and asks the window for no pulse, so the block comes to the
+     * height by the surface's own doing or not at all. How long that takes is the machine's: a wait
+     * of a fixed 600 ms passed on a developer's machine and was too short on a build machine with
+     * few of its cores in use.
+     */
+    private static double heightOnceNear(DocumentSurface surface, int index, double expected) throws Exception {
+        long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(HEIGHT_WAIT_MILLIS);
+        while (true) {
+            double height = onFx(() -> surface.block(index).stackNode().getBoundsInParent().getHeight());
+            if (Math.abs(height - expected) <= 1 || System.nanoTime() >= end) {
+                return height;
+            }
+            Thread.sleep(20);
+        }
     }
 
     @Test
