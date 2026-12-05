@@ -124,6 +124,7 @@ class SidePanelIT {
 
     @AfterAll
     void teardown() {
+        HeadlessFx.hideWindows();                                  // no window may lay itself out against a stopped store
         PrimitiveData.stop();
     }
 

@@ -127,6 +127,7 @@ class SidePanelCardIT {
         System.clearProperty(VertexMaterializer.MODEL_PROPERTY);
         ModuleKinds.clear();
         EntityBoundaries.clear();
+        HeadlessFx.hideWindows();                                  // no window may lay itself out against a stopped store
         PrimitiveData.stop();
         System.setProperty("user.home", home);
     }

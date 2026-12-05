@@ -69,4 +69,59 @@ public final class HeadlessFx {
         System.setProperty("prism.text", "t2k");
         System.setProperty("java.awt.headless", "true");
     }
+
+    /** How many times {@link #hideWindows} lets the JavaFX thread run what is queued after the windows are hidden. */
+    private static final int DRAINS = 3;
+
+    /**
+     * Hides every window the toolkit shows, and returns once the JavaFX thread has run what was
+     * queued behind it. A test class calls this before it stops the data store. A window left
+     * showing is laid out again on the next pulse, and its rows may read the store: in
+     * PlaceMarksIT the Graph view's tooltip asked for an author's name after the store had
+     * stopped, and the exception it printed on the error output failed the build report's gate
+     * in Reactor Test 398 to 401 (2026-12-04). A hidden window takes no pulse. The application
+     * itself closes its windows before it stops its store.
+     *
+     * <p>Does nothing when the toolkit was never started, or when no window is left: a test that
+     * hid its last window itself has, by the toolkit's default, ended the toolkit with it
+     * (TableStackIT), and nothing is then laid out or run any more. Otherwise the toolkit is told
+     * first not to end when the last window is hidden here, since it would then run nothing more
+     * that is queued, and the wait for the queue would never end. The windows are counted from the
+     * test's thread; the list changes only on the JavaFX thread, which a test has done with by then.
+     *
+     * @throws IllegalStateException when a window is showing and the JavaFX thread does not answer within ten seconds
+     */
+    public static void hideWindows() {
+        if (javafx.stage.Window.getWindows().isEmpty()) {
+            return;
+        }
+        javafx.application.Platform.setImplicitExit(false);
+        for (int i = 0; i <= DRAINS; i++) {
+            boolean hide = i == 0;
+            java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+            try {
+                javafx.application.Platform.runLater(() -> {
+                    try {
+                        if (hide) {
+                            for (javafx.stage.Window window : java.util.List.copyOf(javafx.stage.Window.getWindows())) {
+                                window.hide();
+                            }
+                        }
+                    } finally {
+                        done.countDown();
+                    }
+                });
+            } catch (IllegalStateException notStarted) {
+                return;                                              // no toolkit: no window to hide
+            }
+            try {
+                if (!done.await(10, java.util.concurrent.TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("the JavaFX thread did not answer within ten seconds");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("interrupted while the windows were hidden", e);
+            }
+        }
+    }
 }
