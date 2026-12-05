@@ -258,6 +258,65 @@ class DocumentSurfaceVirtualTest {
     }
 
     @Test
+    void aPlacePutInViewStaysWhenABlockAboveItInViewTakesAnotherHeight() throws Exception {
+        // pulses need a window that is showing, and a window of a real toolkit would open on the person's screen
+        org.junit.jupiter.api.Assumptions.assumeTrue("Monocle".equals(System.getProperty("glass.platform")), "a window of the test's own");
+        List<Region> bodies = new ArrayList<>();
+        DocumentSurface surface = onFx(() -> {
+            DocumentSurface s = new DocumentSurface(null);
+            List<DocumentBlock> blocks = new ArrayList<>();
+            for (int i = 0; i < 400; i++) {
+                Region body = new Region();
+                body.setPrefHeight(60);
+                body.setMinHeight(60);
+                body.setMaxHeight(60);
+                bodies.add(body);
+                blocks.add(DocumentBlock.of(body, "block " + i).withEstimatedHeight(100));
+            }
+            javafx.stage.Stage stage = new javafx.stage.Stage();
+            stage.setScene(new Scene(s, 600, 500));
+            stage.show();
+            s.setBlocks(blocks);
+            return s;
+        });
+        pulses();
+        // a view switched to puts the line the reader was looking at where it stood: here 30 points into block 250, at the middle
+        CountDownLatch put = new CountDownLatch(1);
+        onFx(() -> {
+            surface.placeInViewport(250, node -> 30, 0.5, put::countDown);
+            return null;
+        });
+        assertTrue(put.await(10, TimeUnit.SECONDS), "the place is put");
+        pulses();
+        assertTrue(onFx(() -> surface.block(248).isRealized()), "the blocks above it in view are built");
+        double was = onFx(() -> screenTop(surface, 250));
+
+        // a block between the top of the view and the place takes another height after the place was put, as a block
+        // built late does on a busy machine: the place stays where it was put
+        onFx(() -> {
+            Region grown = bodies.get(248);
+            grown.setMinHeight(120);
+            grown.setPrefHeight(120);
+            grown.setMaxHeight(120);
+            return null;
+        });
+        pulses();
+        assertEquals(120, onFx(() -> surface.block(248).stackNode().getBoundsInParent().getHeight()), 1, "the block took its new height");
+        assertEquals(was, onFx(() -> screenTop(surface, 250)), 1, "the place put in view stays where it was put");
+
+        // the reader's own scroll is followed as before, and is the place kept from then on
+        javafx.scene.control.ScrollPane scroll = (javafx.scene.control.ScrollPane) onFx(() -> surface.lookup(".claude-doc-surface"));
+        javafx.scene.layout.Region stack = (javafx.scene.layout.Region) onFx(() -> surface.block(0).stackNode().getParent());
+        onFx(() -> {
+            double range = stack.getHeight() - scroll.getViewportBounds().getHeight();
+            scroll.setVvalue(Math.clamp(scroll.getVvalue() - 40 / range, 0, 1));
+            return null;
+        });
+        pulses();
+        assertEquals(was + 40, onFx(() -> screenTop(surface, 250)), 1, "the reader scrolled up 40, and the text moved down 40");
+    }
+
+    @Test
     void aZoomedSurfaceLaysItsBlocksOutInLessRoomAndKeepsTheReadersPlace() throws Exception {
         AtomicInteger built = new AtomicInteger();
         DocumentSurface surface = onFx(() -> {

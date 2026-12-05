@@ -1829,8 +1829,14 @@ public final class DocumentSurface extends BorderPane {
      * <p>The point is asked for once the block is built and the stack laid out, so a caller can
      * measure the text drawn in it. Blocks built near the new place take their own heights, which
      * moves what stands below the viewport's top, so the surface measures and scrolls again after
-     * the stack has settled, three times in all. Its scroll is an ordinary move
-     * of the view, so the surface keeps that place afterwards as it keeps a reader's scroll.
+     * the stack has settled, three times in all.
+     *
+     * <p>The place kept afterwards is this block, held where it was put, until the reader moves the
+     * view. A reader's own scroll is kept by the block at the viewport's top, and with that place a
+     * block between the top and this one that takes its height later would move the line the reader
+     * was looking at. On a busy build machine such blocks were built after the three passes, and the
+     * line stood about two rows from where it had stood (ViewSwitchPlaceIT, Reactor Test 395 to 399,
+     * 2026-12-04).
      *
      * @param blockIndex   the block
      * @param pointInBlock how far below the block's top edge the point is, in the stack's points, given the block's node
@@ -1857,6 +1863,7 @@ public final class DocumentSurface extends BorderPane {
             if (!Double.isNaN(y) && viewport > 0) {
                 double want = y + pointInBlock.applyAsDouble(block.stackNode()) - height * viewport;
                 scroll.setVvalue(range <= 0 ? 0 : Math.clamp(want / range, 0, 1));
+                holdAt(blockIndex, y);
             }
             if (chained[0]) {
                 return;                                      // the settle check ran the pass again: the next pass is already asked for
@@ -1868,5 +1875,23 @@ public final class DocumentSurface extends BorderPane {
                 afterApplied.run();
             }
         });
+    }
+
+    /**
+     * Makes a block put in view the reader's place: what {@link #keepPlace} keeps after every
+     * layout, by how far the viewport's top is above or below the block's top, until the reader's
+     * next move of the view is read by {@link #notePlace} in its stead.
+     *
+     * @param blockIndex the block
+     * @param top        the block's top in the stack, as the scroll was worked out from
+     */
+    private void holdAt(int blockIndex, double top) {
+        double viewportTop = viewportTop();
+        if (Double.isNaN(viewportTop)) {
+            return;
+        }
+        placeIndex = blockIndex;
+        placeBlock = blocks.get(blockIndex);
+        placeInset = viewportTop - top;
     }
 }

@@ -85,7 +85,6 @@ class ViewSwitchPlaceIT {
         } catch (RuntimeException | Error noToolkit) {
             Assumptions.abort("no JavaFX toolkit here: " + noToolkit.getMessage());
         }
-        environment();
         PrimitiveData.selectControllerByName("Load Memory-Only 64-bit Store");
         PrimitiveData.start();
         new LoadEntitiesFromProtobufFile(PB_STARTER_DATA).compute();
@@ -114,11 +113,9 @@ class ViewSwitchPlaceIT {
         assertTrue(reading.height() > LinePlace.MIDDLE - 2 * ROW && reading.height() <= LinePlace.MIDDLE + 0.001,
                 "the place is the point at the middle: " + reading + " '" + words + "'");
         assertTrue(readingTop <= reading.height() + 0.001, "in the line whose row begins at or above it: " + readingTop);
-        diagnose("middle, Reading first", view, surface, reading.ordinal());
 
         switchTo(view, surface, DocumentSurfaceView.View.SOURCE, reading, places);
         double inSource = onFx(() -> view.heightOf(reading.ordinal()));
-        diagnose("middle, in Source", view, surface, reading.ordinal());
         System.out.printf("[view-switch] Reading -> Source: '%s' (line %d, %.2f of its extent) at %.4f; its row begins at %.4f in Source (%.1f points apart)%n",
                 words, reading.ordinal(), reading.within(), reading.height(), inSource, Math.abs(inSource - reading.height()) * WINDOW_HEIGHT);
         assertEquals(reading.height(), inSource, ROW, "in the Source view '" + words + "' stands where it stood in the Reading view");
@@ -131,7 +128,6 @@ class ViewSwitchPlaceIT {
         switchTo(view, surface, DocumentSurfaceView.View.READING, carried, places);
         double back = onFx(() -> view.heightOf(reading.ordinal()));
         LinePlace again = onFx(() -> view.linePlace().orElseThrow());
-        diagnose("middle, Reading after the round trip", view, surface, reading.ordinal());
         System.out.printf("[view-switch] Source -> Reading: the row of '%s' began at %.4f first and at %.4f after the round trip (%.1f points apart); place %s, then %s%n",
                 words, readingTop, back, Math.abs(back - readingTop) * WINDOW_HEIGHT, reading, again);
         assertEquals(readingTop, back, 2 / WINDOW_HEIGHT, "back in the Reading view the line stands where it stood before the round trip, within two points");
@@ -199,7 +195,6 @@ class ViewSwitchPlaceIT {
         assertEquals("and then says another on a second line.", words(assembly, before));
         assertTrue(before < keywords, "the last line before the keywords line that the Reading view draws");
         double stands = onFx(() -> view.heightOf(before));
-        diagnose("stand-in, Reading", view, surface, before);
         System.out.printf("[view-switch] keywords line %d at %.4f in Source; line %d before it stands at %.4f in Reading%n",
                 keywords, source.height(), before, stands);
         assertEquals(source.height(), stands, ROW, "the last line before it stands in its place");
@@ -304,89 +299,6 @@ class ViewSwitchPlaceIT {
 
     private static String words(DocumentAssembly assembly, int ordinal) {
         return assembly.lines().get(ordinal).text();
-    }
-
-    // ── diagnostics ───────────────────────────────────────────────────────────
-    // Two tests of this class failed on TeamCity's agent (Reactor Test 395 to 397) and passed on the same
-    // machine as a person, slowed down or with an empty home. These lines say what the agent lays out, so
-    // the next run on the agent shows the difference. Take them out once it is found.
-
-    /** What the toolkit and the machine give the test: screen, scale, fonts and the properties that pick them. */
-    private static void environment() {
-        try {
-            String screen = onFx(() -> {
-                javafx.stage.Screen primary = javafx.stage.Screen.getPrimary();
-                return primary.getBounds() + " visual " + primary.getVisualBounds() + " dpi " + primary.getDpi()
-                        + " outputScale " + primary.getOutputScaleX() + "x" + primary.getOutputScaleY();
-            });
-            List<String> families = onFx(javafx.scene.text.Font::getFamilies);
-            String noto = families.stream().filter(f -> f.startsWith("Noto")).sorted().toList().toString();
-            System.out.printf("[view-switch-diag] screen %s%n", screen);
-            System.out.printf("[view-switch-diag] %d font families; Noto: %s; default font %s%n", families.size(), noto,
-                    onFx(javafx.scene.text.Font::getDefault));
-            for (String key : List.of("glass.platform", "monocle.platform", "headless.geometry", "prism.order", "prism.text",
-                    "prism.lcdtext", "javafx.version", "java.version", "java.vm.version", "os.version", "user.name", "user.home",
-                    "java.io.tmpdir", "file.encoding", "user.language", "user.country", "java.awt.headless")) {
-                System.out.printf("[view-switch-diag] %s=%s%n", key, System.getProperty(key));
-            }
-            for (String key : List.of("LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "HOME", "DISPLAY")) {
-                System.out.printf("[view-switch-diag] env %s=%s%n", key, System.getenv(key));
-            }
-        } catch (Exception e) {
-            System.out.printf("[view-switch-diag] environment not read: %s%n", e);
-        }
-    }
-
-    /**
-     * Where the lines around one stand, how the surface is scrolled, the blocks around the top of the
-     * viewport with their tops and heights, and the fonts the visible text is drawn in.
-     */
-    private static void diagnose(String label, DocumentSurfaceView view, DocumentSurface surface, int ordinal) {
-        try {
-            String report = onFx(() -> {
-                StringBuilder out = new StringBuilder();
-                out.append(String.format("[view-switch-diag] %s: view %s, window %.0fx%.0f, surface %.1fx%.1f, scroll %.6f, body %.1f, top block %d of %d%n",
-                        label, view.view(), surface.getScene().getWindow().getWidth(), surface.getScene().getWindow().getHeight(),
-                        surface.getWidth(), surface.getHeight(), surface.scrollPositionProperty().get(), surface.bodyHeight(),
-                        surface.topBlockIndex(), surface.blockCount()));
-                out.append("[view-switch-diag] ").append(label).append(": lines");
-                for (int o = Math.max(0, ordinal - 6); o <= ordinal + 3; o++) {
-                    out.append(String.format(" %d@%.4f", o, view.heightOf(o)));
-                }
-                out.append(String.format("; place read %s%n", view.linePlace().map(Object::toString).orElse("none")));
-                int top = surface.topBlockIndex();
-                out.append("[view-switch-diag] ").append(label).append(": blocks");
-                for (int b = Math.max(0, top - 2); b < Math.min(surface.blockCount(), top + 10); b++) {
-                    Node node = surface.block(b).stackNode();
-                    out.append(String.format(" %d%s(y %.1f h %.1f)", b, surface.block(b).isRealized() ? "" : "*",
-                            node.getBoundsInParent().getMinY(), node.getBoundsInParent().getHeight()));
-                }
-                out.append(" (* not built)\n");
-                java.util.Map<String, Integer> fonts = new java.util.TreeMap<>();
-                collectFonts(surface, fonts);
-                out.append("[view-switch-diag] ").append(label).append(": fonts ").append(fonts).append('\n');
-                return out.toString();
-            });
-            System.out.print(report);
-        } catch (Exception e) {
-            System.out.printf("[view-switch-diag] %s: not read: %s%n", label, e);
-        }
-    }
-
-    /** Counts the fonts of the visible text runs under a node, by name and size. */
-    private static void collectFonts(Node node, java.util.Map<String, Integer> fonts) {
-        if (!node.isVisible()) {
-            return;
-        }
-        if (node instanceof javafx.scene.text.Text text && !text.getText().isBlank()) {
-            javafx.scene.text.Font font = text.getFont();
-            fonts.merge(font.getName() + " " + font.getSize(), 1, Integer::sum);
-        }
-        if (node instanceof javafx.scene.Parent parent) {
-            for (Node child : parent.getChildrenUnmodifiable()) {
-                collectFonts(child, fonts);
-            }
-        }
     }
 
     private static int ordinalOf(DocumentAssembly assembly, String text) {
