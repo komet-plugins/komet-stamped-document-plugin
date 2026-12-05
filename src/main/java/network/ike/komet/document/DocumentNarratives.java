@@ -211,7 +211,8 @@ public final class DocumentNarratives {
                     throw new IllegalStateException("\"" + piece.sentence().text() + "\" is not in the committed text of " + path
                             + "; commit the document first.");
                 }
-                fragments.add(sentence.fragment(piece.from(), piece.to()));
+                Segmenter.Fragment fragment = sentence.fragment(piece.from(), piece.to());
+                fragments.add(new LineRange.Fragment(fragment.from(), fragment.fromColumn(), fragment.to(), fragment.toColumn()));
             }
             if (!fragments.isEmpty()) {
                 annotations.add(new Annotation(meaning, LineRange.of(file, fragments, head, committed), null, null, null));
