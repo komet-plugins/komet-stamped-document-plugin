@@ -169,6 +169,14 @@ final class DocumentGraphView {
 
         /** The member of the assembly the person is looking at. */
         void showingMember(DocumentAssembly.Member member);
+
+        /** Bookmarks the selected lines, asking for the bookmark's name, or renames the bookmark they begin with. */
+        default void bookmarkSelection() { }
+
+        /** @return the name of the bookmark that begins on a line, by the line's nid; nothing for a line none begins on */
+        default Optional<String> bookmarkOn(long lineNid) {
+            return Optional.empty();
+        }
     }
 
     /** One row of the tree: a node, one of its properties, or one of its upward edges. */
@@ -887,7 +895,10 @@ final class DocumentGraphView {
             Clipboard.getSystemClipboard().setContent(content);
             host.status("Copied " + facts.publicId().idString());
         }));
-        menu.getItems().addAll(affirm, refute, comment, new SeparatorMenuItem(), editItem, editSentenceItem, history, new SeparatorMenuItem(), copyId);
+        MenuItem bookmark = new MenuItem("Bookmark…");
+        bookmark.setId("stampedDocumentGraphBookmark");
+        bookmark.setOnAction(e -> host.bookmarkSelection());
+        menu.getItems().addAll(affirm, refute, comment, bookmark, new SeparatorMenuItem(), editItem, editSentenceItem, history, new SeparatorMenuItem(), copyId);
     }
 
     // ── provenance on hover ───────────────────────────────────────────────────
@@ -1020,6 +1031,17 @@ final class DocumentGraphView {
             box.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
             if (!row.edge().isEmpty()) {
                 box.getChildren().add(caption(row.edge(), "#8a8782"));
+            }
+            // a line a bookmark begins on is marked as the margins mark it, while the Bookmarks layer is on
+            if (node.first() >= 0 && node.first() == node.last() && host.layer(Layer.BOOKMARKS)) {
+                host.bookmarkOn(node.nid()).ifPresent(name -> {
+                    org.kordamp.ikonli.javafx.FontIcon icon = new org.kordamp.ikonli.javafx.FontIcon("mdi2b-bookmark");
+                    icon.setIconSize(12);
+                    icon.setIconColor(javafx.scene.paint.Color.web("#3b6ea8"));
+                    Label mark = new Label("", icon);
+                    mark.setTooltip(new Tooltip(name));
+                    box.getChildren().add(mark);
+                });
             }
             // What the node is: the kind sigil and the identicon of its public id, or the guardrail's ? where the store cannot say.
             String sigil = facts == null ? "?" : facts.sigil();

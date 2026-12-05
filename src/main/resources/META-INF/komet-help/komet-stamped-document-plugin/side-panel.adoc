@@ -1,0 +1,46 @@
+= The side panel and bookmarks
+
+The side panel stands at the left of the IKE Document card and lists the places in the document, as a PDF reader's sidebar does.
+Show or hide it with the panel button at the left of the toolbar.
+The card remembers whether it is open, which list it shows and how wide it is.
+
+== The lists
+
+The row of buttons at the top of the panel chooses the list it shows.
+Hover over a button to see its name.
+
+Contents:: The document's headings, each under the heading it belongs to. A book's included topics stand at their own levels. Headings are numbered when the document numbers its sections, and a heading that a conditional leaves out is not listed.
+Figures:: The figures with titles, as the document numbers them.
+Tables:: The tables with titles, as the document numbers them.
+Index:: Every term the document indexes, in alphabetical order, with its subterms beneath it. A term written in one section goes there itself, with the section's name beside it. A term written in several lists each section beneath it. Terms are written in the text as `indexterm:[term, subterm]`, `(((term, subterm)))` or `((term))`.
+Bookmarks:: Your bookmarks and the bookmarks shared in the document, in the order the document reads them. The buttons above the list go to the next bookmark and the one before.
+
+Every list is offered whether or not the document prints it: what the PDF prints still follows the document's header, as `:toc:`, `:list-of-figures:` and `:list-of-tables:` say.
+
+Click an entry to go there, in whichever view the card shows: its line stands in the middle of the view, selected, and in the Reading view its block is marked until you click in the document. Return goes to the entry selected with the arrow keys.
+
+As you scroll, the panel selects the entry for what you are reading, and keeps it in sight. What you are reading is the selected line while it is in view, and otherwise the line in the middle of the view, as when you switch views.
+
+Type in the filter field to keep only the entries that hold those words, with the entries above them that lead there. Esc clears the filter.
+
+Drag the panel's right edge to make it wider or narrower.
+
+== Bookmarks
+
+A bookmark is a name on a line of the document, or on several lines.
+
+To add one, select the lines, right-click and choose *Bookmark…*. The name offered is the section's heading and the line's first words; change it as you like.
+To rename one, right-click its line and choose *Rename Bookmark…*, or right-click it in the side panel.
+
+A bookmark is yours alone: only you see it, on this card.
+The card keeps it by the line's identity, so it stays with its line when other lines are edited.
+A line moved unchanged is found again.
+A line that was edited is a new line, so its bookmark is listed as gone, with the section it was in.
+Right-click a gone bookmark to move it to the lines you have selected, or to remove it.
+
+Right-click a bookmark in the side panel and choose *Share with every reader* to write it into the document.
+It becomes an anchor at the start of its line, as in `[[methods,Methods]]`: it prints nothing, travels with the document to everyone who reads it, and a cross reference such as `<<methods>>` can point at it.
+Writing it is an edit of the line, which you commit or discard as any other edit.
+An anchor on a line of its own, as a section's or a table's ID, is not a bookmark, and is not listed.
+
+A bookmark is marked in the left margin of the Reading view, beside the line number in the Source view, and on its line's row in the Graph view. The _Bookmarks_ item of the Layer menu turns the marks off.

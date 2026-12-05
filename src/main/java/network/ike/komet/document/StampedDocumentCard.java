@@ -62,6 +62,7 @@ import javafx.scene.control.ScrollPane;
 import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextInputDialog;
+import javafx.scene.control.ToggleButton;
 import javafx.scene.control.Tooltip;
 import javafx.scene.control.TreeView;
 import javafx.scene.image.Image;
@@ -192,6 +193,25 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
     private static final String PREF_ATTRIBUTES = "network.ike.komet.document.attributes.";
     /** In the More menu: the attributes the document's conditionals ask about, each to set for this card. */
     private final Menu attributesMenu = new Menu("Attributes set for this card");
+    /** Whether the side panel stands open on this card, which list it shows, and how wide it is. */
+    private static final String PREF_SIDE_OPEN = "network.ike.komet.document.sidePanel";
+    private static final String PREF_SIDE_LIST = "network.ike.komet.document.sidePanelList";
+    private static final String PREF_SIDE_WIDTH = "network.ike.komet.document.sidePanelWidth";
+    /**
+     * The child preferences node a card keeps its reader's bookmarks under: in it a node per
+     * document, by the document's public id, and in that a key per bookmark, its first line's
+     * public id (KEC 2026-12-04: local bookmarks in the card's preferences, keyed by public ids).
+     */
+    private static final String BOOKMARKS_NODE = "bookmarks";
+    /** The side panel: the document's contents, figures, tables, index and bookmarks, one list at a time. */
+    private DocumentSidePanel sidePanel;
+    private final ToggleButton sideButton = new ToggleButton("Contents");
+    /** The bookmarks of the document shown, local and shared, as it has them. */
+    private List<DocumentBookmarks.Placed> bookmarks = List.of();
+    /** By the nid of the line each begins on, the names of the bookmarks that are not gone, for the margins. */
+    private Map<Long, String> bookmarkNames = Map.of();
+    /** The ordinal of the line at the top of the view, which the side panel follows and Next bookmark steps from. */
+    private int readingOrdinal = -1;
     /** Between two folds' keys: a line break, since a key is one line of the document; the preferences are XML, which a control character would break. */
     private static final String FOLD_SEPARATOR = "\n";
 
@@ -897,6 +917,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                 case REVIEW_QUEUE -> "Review queue";
                 case ANNOTATION_MARKS -> "Annotation marks";
                 case LEFT_OUT -> "Passages left out";
+                case BOOKMARKS -> "Bookmarks";
             });
             item.setId("stampedDocumentLayer" + layer.name());
             item.setSelected(preferences().getBoolean(PREF_LAYER + layer.name(), layer != DocumentSurfaceView.Layer.TINTS && layer != DocumentSurfaceView.Layer.REVIEW_QUEUE
@@ -987,7 +1008,16 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         overflow.getItems().addAll(new SeparatorMenuItem(), attributesMenu);
         fillAttributesMenu();
         // Nothing here settles a pending edit: that is the bar's, at the bottom of the card.
-        toolBar.getChildren().addAll(coordinateButton(), documents, views, modes, across, layerMenu, overflow);
+        sideButton.setId("stampedDocumentSidePanelButton");
+        Icons.iconOnly(sideButton, "mdi2t-table-of-contents", "Show or hide the side panel: the document's contents, figures, tables, index and bookmarks");
+        sideButton.getStyleClass().add("stamped-toolbar-control");
+        sideButton.setSelected(preferences().getBoolean(PREF_SIDE_OPEN, false));
+        sideButton.selectedProperty().addListener((obs, was, is) -> {
+            preferences().putBoolean(PREF_SIDE_OPEN, is);
+            syncPreferences();
+            showSidePanel(is);
+        });
+        toolBar.getChildren().addAll(coordinateButton(), sideButton, documents, views, modes, across, layerMenu, overflow);
         // Names beside the icons while the card is wide enough for them; icons alone when it is not.
         fxObject().widthProperty().addListener((obs, was, is) -> labelToolbar());
         modes.visibleProperty().addListener((obs, was, is) -> labelToolbar());
@@ -1562,6 +1592,8 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         host.setTop(new VBox(repositoryPanel, materializing, findBar, replaceBar));
         center.getChildren().setAll(documentArea.fxObject());
         host.setCenter(center);
+        sidePanel = new DocumentSidePanel(sideHost(), sideListRemembered(), preferences().getDouble(PREF_SIDE_WIDTH, DocumentSidePanel.WIDTH));
+        showSidePanel(sideButton.isSelected());
         host.setBottom(null);
         if (bodyMode) {
             host.setMinHeight(0);                                  // as tall as the journal's window
@@ -2274,10 +2306,17 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         shownAsOf = opened.asOf();
         summaries = CommitSummaries.merge(members.values().stream().map(Loaded::summaries).toList());
         surface.setPast(shownAsOf != Long.MAX_VALUE);
+        if (!again) {
+            readingOrdinal = -1;
+        }
+        readBookmarks();
         if (again) {
             surface.showChanged(assembly);
         } else {
             surface.show(assembly);
+        }
+        if (sidePanel != null && sidePanel.getParent() != null) {
+            sidePanel.refresh();                                       // a closed panel reads its list when it opens
         }
         find(false);                                               // the document was read again: its matches are counted again
         Runnable replacing = afterRead;
@@ -2441,6 +2480,16 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
     /** What the Graph view asks of the card: the surface's selection and layer, the card's acts. */
     private DocumentGraphView.Host graphHost() {
         return new DocumentGraphView.Host() {
+            @Override
+            public Optional<String> bookmarkOn(long lineNid) {
+                return Optional.ofNullable(bookmarkNames.get(lineNid));
+            }
+
+            @Override
+            public void bookmarkSelection() {
+                StampedDocumentCard.this.bookmarkSelection();
+            }
+
             @Override
             public ViewCalculator view() {
                 return StampedDocumentCard.this.view();
@@ -2631,6 +2680,439 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         }
     }
 
+    // ── the side panel and bookmarks ─────────────────────────────────────────
+
+    /** Opens the side panel at the card's left, or closes it. */
+    private void showSidePanel(boolean open) {
+        if (sidePanel == null) {
+            return;
+        }
+        host.setLeft(open ? sidePanel : null);
+        if (open) {
+            sidePanel.refresh();
+            sidePanel.readingAt(readingOrdinal);
+        }
+    }
+
+    /** @return the list the side panel showed last on this card; the contents at first */
+    private DocumentLists.Kind sideListRemembered() {
+        String name = preferences().get(PREF_SIDE_LIST, DocumentLists.Kind.CONTENTS.name());
+        for (DocumentLists.Kind kind : DocumentLists.Kind.values()) {
+            if (kind.name().equals(name)) {
+                return kind;
+            }
+        }
+        return DocumentLists.Kind.CONTENTS;
+    }
+
+    /**
+     * Opens the side panel on a list; must be called on the JavaFX application thread.
+     *
+     * @param kind the list
+     */
+    void showSideList(DocumentLists.Kind kind) {
+        sideButton.setSelected(true);
+        if (sidePanel != null) {
+            sidePanel.choose(kind);
+        }
+    }
+
+    /** @return the side panel, for tests and automation */
+    Optional<DocumentSidePanel> sidePanel() {
+        return Optional.ofNullable(sidePanel);
+    }
+
+    private DocumentSidePanel.Host sideHost() {
+        return new DocumentSidePanel.Host() {
+            @Override
+            public List<DocumentLists.Entry> entries(DocumentLists.Kind kind) {
+                return sideEntries(kind);
+            }
+
+            @Override
+            public void goTo(DocumentLists.Entry entry) {
+                goToEntry(entry);
+            }
+
+            @Override
+            public void stepBookmark(boolean forward) {
+                StampedDocumentCard.this.stepBookmark(forward);
+            }
+
+            @Override
+            public void renameBookmark(DocumentBookmarks.Placed bookmark) {
+                StampedDocumentCard.this.renameBookmark(bookmark);
+            }
+
+            @Override
+            public void shareBookmark(DocumentBookmarks.Placed bookmark) {
+                StampedDocumentCard.this.shareBookmark(bookmark);
+            }
+
+            @Override
+            public void moveBookmark(DocumentBookmarks.Placed bookmark) {
+                StampedDocumentCard.this.moveBookmark(bookmark);
+            }
+
+            @Override
+            public void removeBookmark(DocumentBookmarks.Placed bookmark) {
+                StampedDocumentCard.this.removeBookmark(bookmark);
+            }
+
+            @Override
+            public boolean hasSelection() {
+                return surface != null && surface.selection().isPresent();
+            }
+
+            @Override
+            public boolean documentShown() {
+                return assembly != null;
+            }
+
+            @Override
+            public void listChosen(DocumentLists.Kind kind) {
+                preferences().put(PREF_SIDE_LIST, kind.name());
+                syncPreferences();
+            }
+
+            @Override
+            public void widthChosen(double width) {
+                preferences().putDouble(PREF_SIDE_WIDTH, width);
+                syncPreferences();
+            }
+        };
+    }
+
+    /** The entries of a list of the side panel, for the document shown. */
+    private List<DocumentLists.Entry> sideEntries(DocumentLists.Kind kind) {
+        if (surface == null || assembly == null) {
+            return List.of();
+        }
+        return switch (kind) {
+            case CONTENTS -> DocumentLists.contents(surface.panelHeadings());
+            case FIGURES -> DocumentLists.captions(surface.panelCaptions(Captions.Kind.FIGURE));
+            case TABLES -> DocumentLists.captions(surface.panelCaptions(Captions.Kind.TABLE));
+            case INDEX -> DocumentLists.index(surface.panelIndexTerms());
+            case BOOKMARKS -> DocumentLists.bookmarks(bookmarks);
+        };
+    }
+
+    /** Goes to an entry's place in the view shown; the panel marks it at once, before the view has settled. */
+    private void goToEntry(DocumentLists.Entry entry) {
+        if (surface == null || !entry.goes()) {
+            return;
+        }
+        goToLines(entry.first(), entry.last());
+    }
+
+    /**
+     * Goes to lines: they become the selection, the first is put in the middle of the view shown as a view
+     * switch puts a place, and in the Reading view its block is marked until the reader clicks in the document.
+     */
+    private void goToLines(int first, int last) {
+        int block = surface.goTo(first, last);
+        placeLine(new LinePlace(first, LinePlace.MIDDLE));
+        markBlockSoon(block);
+        readingAt(first);
+    }
+
+    /**
+     * Marks the block a go-to brought into sight, as Show marks its place, until the reader clicks
+     * in the document: a ledger chunk in the Source view, a block in the Reading view.
+     */
+    private void markBlockSoon(int blockIndex) {
+        if (blockIndex < 0 || surface.view() == DocumentSurfaceView.View.SOURCE) {
+            clearShown();                                              // a ledger of two hundred lines is too much to mark: the selection says the line
+            return;
+        }
+        clearShown();
+        markShown(null, blockIndex, ++shownGeneration, 6);
+    }
+
+    @Override
+    public void readingMoved() {
+        if (sidePanel != null && sidePanel.getParent() != null) {
+            readingAt(linePlace().map(LinePlace::ordinal).orElse(readingOrdinal));
+        }
+    }
+
+    /** The reader is at a line: the side panel selects its entry. */
+    private void readingAt(int ordinal) {
+        readingOrdinal = ordinal;
+        if (sidePanel != null && sidePanel.getParent() != null) {
+            sidePanel.readingAt(ordinal);
+        }
+    }
+
+    /** The node the shown document's local bookmarks are kept in; nothing when no document is shown. */
+    private Optional<KometPreferences> bookmarkNode() {
+        return shown == null ? Optional.empty() : Optional.of(preferences().node(BOOKMARKS_NODE).node(foldsKey(shown.anchor())));
+    }
+
+    /** @return the reader's own bookmarks in the shown document, as the card keeps them */
+    private List<DocumentBookmarks.Bookmark> localBookmarks() {
+        Optional<KometPreferences> node = bookmarkNode();
+        if (node.isEmpty()) {
+            return List.of();
+        }
+        List<DocumentBookmarks.Bookmark> local = new ArrayList<>();
+        try {
+            for (String key : node.get().keys()) {
+                DocumentBookmarks.Bookmark.decode(key, node.get().get(key, "")).ifPresent(local::add);
+            }
+        } catch (java.util.prefs.BackingStoreException | RuntimeException unread) {
+            LOG.warn("The bookmarks of {} could not be read", shownPath, unread);
+        }
+        return local;
+    }
+
+    /** Reads where the shown document has its bookmarks, local and shared, for the side panel and the margins. */
+    private void readBookmarks() {
+        if (assembly == null) {
+            bookmarks = List.of();
+            bookmarkNames = Map.of();
+            return;
+        }
+        List<StoredLine> lines = assembly.lines();
+        DocumentAssembly reading = assembly;
+        // a local bookmark's line is found by its public id, which names a line the store knows or none: no nid is made for it
+        bookmarks = DocumentBookmarks.place(localBookmarks(), id -> {
+            try {
+                return PrimitiveData.get().hasUuid(id) ? reading.ordinal(PrimitiveData.nid(id)) : -1;
+            } catch (RuntimeException unknown) {
+                return -1;
+            }
+        }, lines.stream().map(StoredLine::text).toList());
+        Map<Long, String> names = new HashMap<>();
+        for (DocumentBookmarks.Placed bookmark : bookmarks) {
+            if (!bookmark.gone()) {
+                names.putIfAbsent(lines.get(bookmark.first()).nid(), bookmark.name());
+            }
+        }
+        bookmarkNames = Map.copyOf(names);
+    }
+
+    /** @return a line's public id, or nothing for a nid the knowledge base cannot name */
+    private static UUID lineId(long nid) {
+        try {
+            return PrimitiveData.publicId(nid).asUuidArray()[0];
+        } catch (RuntimeException unknown) {
+            return null;
+        }
+    }
+
+    /** The bookmarks changed: they are read again, the margins mark them, the side panel lists them. */
+    private void bookmarksChanged() {
+        readBookmarks();
+        if (surface != null) {
+            surface.bookmarksChanged();
+        }
+        if (graph != null) {
+            graph.relayer();
+        }
+        if (sidePanel != null && sidePanel.getParent() != null) {
+            sidePanel.refresh();                                       // a closed panel reads its list when it opens
+        }
+    }
+
+    /** Keeps a local bookmark; says so in the status line when the preferences could not take it. */
+    private boolean keep(DocumentBookmarks.Bookmark bookmark) {
+        Optional<KometPreferences> node = bookmarkNode();
+        if (node.isEmpty()) {
+            return false;
+        }
+        try {
+            node.get().put(bookmark.key(), bookmark.encode());
+            syncPreferences();
+            return true;
+        } catch (RuntimeException | AssertionError refused) {
+            LOG.warn("The bookmark {} of {} could not be kept", bookmark.name(), shownPath, refused);
+            status("The bookmark could not be kept: " + refused.getMessage());
+            return false;
+        }
+    }
+
+    /** Forgets a local bookmark. */
+    private void forget(DocumentBookmarks.Bookmark bookmark) {
+        bookmarkNode().ifPresent(node -> {
+            node.remove(bookmark.key());
+            syncPreferences();
+        });
+    }
+
+    @Override
+    public Map<Long, String> bookmarkedLines() {
+        return bookmarkNames;
+    }
+
+    @Override
+    public void bookmarkSelection() {
+        if (surface == null || assembly == null) {
+            return;
+        }
+        Optional<LineSelection> selected = surface.selection();
+        if (selected.isEmpty()) {
+            status("Select the lines to bookmark first.");
+            return;
+        }
+        int first = selected.get().min();
+        int last = selected.get().max();
+        for (DocumentBookmarks.Placed bookmark : bookmarks) {
+            if (!bookmark.gone() && bookmark.first() == first) {
+                renameBookmark(bookmark);                            // one bookmark begins on a line: asking again renames it
+                return;
+            }
+        }
+        askBookmarkName("Bookmark", "Name the bookmark. Only you see it, until you share it from the side panel's Bookmarks list.",
+                DocumentBookmarks.defaultName(surface.sectionAt(first), surface.wordsAt(first)))
+                .ifPresent(name -> addBookmark(first, last, name));
+    }
+
+    /**
+     * Bookmarks lines of the shown document, as Bookmark… does once it has the name; must be called on the JavaFX
+     * application thread.
+     *
+     * @param first the ordinal of the first line
+     * @param last  the ordinal of the last
+     * @param name  the bookmark's name
+     * @return whether the bookmark was kept
+     */
+    boolean addBookmark(int first, int last, String name) {
+        if (assembly == null || first < 0 || first >= assembly.lines().size()) {
+            return false;
+        }
+        UUID from = lineId(assembly.lines().get(first).nid());
+        UUID to = lineId(assembly.lines().get(Math.clamp(last, first, assembly.lines().size() - 1)).nid());
+        if (from == null) {
+            status("That line has no identity in the knowledge base to keep a bookmark by.");
+            return false;
+        }
+        if (!keep(new DocumentBookmarks.Bookmark(from, to == null ? from : to, name, surface.sectionAt(first),
+                DocumentBookmarks.digest(assembly.lines().get(first).text())))) {
+            return false;
+        }
+        bookmarksChanged();
+        status("Bookmarked \u201c" + name + "\u201d. The side panel's Bookmarks list has it.");
+        return true;
+    }
+
+    /** @return the lines selected in the document, for tests and automation */
+    Optional<LineSelection> lineSelection() {
+        return surface == null ? Optional.empty() : surface.selection();
+    }
+
+    /** @return the shown document's bookmarks as it has them, for tests and automation */
+    List<DocumentBookmarks.Placed> bookmarks() {
+        return bookmarks;
+    }
+
+    /** Asks for a bookmark's name; nothing when the reader cancels or gives none. */
+    private Optional<String> askBookmarkName(String title, String header, String initial) {
+        TextInputDialog dialog = new TextInputDialog(initial);
+        dialog.setTitle(title);
+        dialog.setHeaderText(header);
+        dialog.setContentText("Name:");
+        dialog.getDialogPane().setId("stampedDocumentBookmarkDialog");
+        dialog.getEditor().setPrefColumnCount(40);
+        dialog.initOwner(window());
+        return dialog.showAndWait().map(String::strip).filter(name -> !name.isEmpty());
+    }
+
+    private void renameBookmark(DocumentBookmarks.Placed bookmark) {
+        Optional<String> name = askBookmarkName("Rename Bookmark",
+                bookmark.shared() ? "The bookmark's new name, written into its anchor in the document as an edit you can commit or discard." : "The bookmark's new name.",
+                bookmark.name());
+        if (name.isEmpty() || name.get().equals(bookmark.name())) {
+            return;
+        }
+        if (bookmark.shared()) {
+            if (!surface.editLine(bookmark.first(), text -> DocumentBookmarks.renamed(text, bookmark.id(), name.get()))) {
+                status("That bookmark's line cannot be edited here; Edit block opens its source.");
+            }
+            return;                                                      // the document is read again, and lists it renamed
+        }
+        if (keep(bookmark.local().named(name.get()))) {
+            bookmarksChanged();
+        }
+    }
+
+    void shareBookmark(DocumentBookmarks.Placed bookmark) {
+        if (bookmark.shared() || bookmark.gone() || assembly == null) {
+            return;
+        }
+        String id = DocumentBookmarks.idFor(bookmark.name(), DocumentBookmarks.ids(assembly.lines().stream().map(StoredLine::text).toList()));
+        if (!surface.editLine(bookmark.first(), text -> DocumentBookmarks.anchored(text, id, bookmark.name()))) {
+            status("Only a line of a paragraph, a list item or a heading takes a shared bookmark, and this one is not.");
+            return;
+        }
+        forget(bookmark.local());
+        bookmarksChanged();
+        status("Shared \u201c" + bookmark.name() + "\u201d: the anchor [[" + id + "]] is written into its line, an edit you can commit or discard."
+                + " Every reader has it once it is committed.");
+    }
+
+    private void moveBookmark(DocumentBookmarks.Placed bookmark) {
+        Optional<LineSelection> selected = surface == null ? Optional.empty() : surface.selection();
+        if (bookmark.shared() || selected.isEmpty() || assembly == null) {
+            return;
+        }
+        int first = selected.get().min();
+        UUID from = lineId(assembly.lines().get(first).nid());
+        UUID to = lineId(assembly.lines().get(selected.get().max()).nid());
+        if (from == null) {
+            return;
+        }
+        forget(bookmark.local());
+        if (keep(new DocumentBookmarks.Bookmark(from, to == null ? from : to, bookmark.name(), surface.sectionAt(first),
+                DocumentBookmarks.digest(assembly.lines().get(first).text())))) {
+            bookmarksChanged();
+        }
+    }
+
+    private void removeBookmark(DocumentBookmarks.Placed bookmark) {
+        if (!bookmark.shared()) {
+            forget(bookmark.local());
+            bookmarksChanged();
+            status("Removed the bookmark \u201c" + bookmark.name() + "\u201d.");
+            return;
+        }
+        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
+        confirm.setTitle("Remove Shared Bookmark");
+        confirm.getDialogPane().setId("stampedDocumentRemoveBookmarkDialog");
+        confirm.setHeaderText("Remove \u201c" + bookmark.name() + "\u201d from the document?");
+        confirm.setContentText("Its anchor [[" + bookmark.id() + "]] is taken out of the line, an edit you can commit or discard. "
+                + "A cross-reference to it would no longer find it.");
+        ButtonType remove = new ButtonType("Remove");
+        confirm.getButtonTypes().setAll(remove, ButtonType.CANCEL);
+        confirm.initOwner(window());
+        if (confirm.showAndWait().filter(b -> b == remove).isPresent()
+                && !surface.editLine(bookmark.first(), text -> DocumentBookmarks.unanchored(text, bookmark.id()))) {
+            status("That bookmark's line cannot be edited here; Edit block opens its source.");
+        }
+    }
+
+    /** Goes to the next bookmark after the selected line, or after the line at the top of the view, or to the one before it. */
+    void stepBookmark(boolean forward) {
+        int here = surface == null ? readingOrdinal : surface.selection().map(LineSelection::min).orElse(readingOrdinal);
+        DocumentBookmarks.Placed to = null;
+        for (DocumentBookmarks.Placed bookmark : bookmarks) {
+            if (bookmark.gone()) {
+                continue;
+            }
+            if (forward && bookmark.first() > here && (to == null || bookmark.first() < to.first())) {
+                to = bookmark;
+            } else if (!forward && bookmark.first() < here && (to == null || bookmark.first() > to.first())) {
+                to = bookmark;
+            }
+        }
+        if (to == null) {
+            status(bookmarks.stream().allMatch(DocumentBookmarks.Placed::gone) ? "The document has no bookmarks to go to."
+                    : forward ? "No bookmark comes after this place." : "No bookmark comes before this place.");
+            return;
+        }
+        goToLines(to.first(), to.last());
+    }
+
     /** The reader's folds in the shown document, kept with the card's preferences under the document's identity. */
     @Override
     public void rememberFolds(List<String> keys) {
@@ -2707,6 +3189,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         pageStack = new PageStackView(settings, dims[0], dims[1], runningHead());
         pageStack.setTwoAcross(twoPages());
         pageStack.currentPageProperty().addListener((obs, was, is) -> showPageIndicator());
+        pageStack.vvalueProperty().addListener((obs, was, is) -> readingMoved());
         pageStack.show(content());
         showOverArea(pageStack);
         // The footer stays with the document area's surface, which is not in the scene now: show it under the stack.
@@ -3009,7 +3492,9 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                 return;
             }
             List<Node> marks = new ArrayList<>();
-            collectShown(within, LocalConcepts.normal(name), marks);
+            if (name != null) {
+                collectShown(within, LocalConcepts.normal(name), marks);
+            }
             if (marks.isEmpty()) {
                 marks.add(within);
             }

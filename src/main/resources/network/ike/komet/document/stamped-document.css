@@ -138,6 +138,29 @@
     -fx-text-fill: white;
 }
 
+/* The side panel's list chooser sits on a light ground, as a dialog's does: dark glyphs, the selected segment filled navy. */
+.stamped-document-side-panel .segmented > .segment {
+    -fx-border-color: #9a9a9a;
+    -fx-background-color: #f0f0f0;
+    -fx-padding: 3 12;
+}
+
+.stamped-document-side-panel .segmented > .segment:hover {
+    -fx-background-color: #e2e2e2;
+}
+
+.stamped-document-side-panel .segmented > .segment:selected {
+    -fx-background-color: #34465f;
+}
+
+.stamped-document-side-panel .segmented > .segment .claude-card-toolbar-icon {
+    -fx-icon-color: #34465f;
+}
+
+.stamped-document-side-panel .segmented > .segment:selected .claude-card-toolbar-icon {
+    -fx-icon-color: white;
+}
+
 /* The graph: a reader's white ground, rows at the document's line height, the selection in the surface's blue. */
 .stamped-document-graph {
     -fx-background-color: white;

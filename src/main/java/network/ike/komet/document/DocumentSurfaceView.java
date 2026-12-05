@@ -197,6 +197,17 @@ public final class DocumentSurfaceView {
         default List<String> rememberedFolds() {
             return List.of();
         }
+
+        /** Bookmarks the selected lines, asking for the bookmark's name, or renames the bookmark they begin with. */
+        default void bookmarkSelection() { }
+
+        /** The lines bookmarks begin on, by nid, each with its bookmark's name, which the margins mark while the Bookmarks layer is on; none by default. */
+        default Map<Long, String> bookmarkedLines() {
+            return Map.of();
+        }
+
+        /** The reader scrolled: where they are has moved, which the side panel follows. */
+        default void readingMoved() { }
     }
 
     /**
@@ -206,7 +217,7 @@ public final class DocumentSurfaceView {
      * comments are a layer apart from the stamps: either stands in the right margin without the
      * other, and the margin goes only when no layer that is on has anything to draw there.
      */
-    enum Layer { DATES, STAMPS, COMMENTS, TINTS, REVIEW_QUEUE, ANNOTATION_MARKS, LEFT_OUT }
+    enum Layer { DATES, STAMPS, COMMENTS, TINTS, REVIEW_QUEUE, ANNOTATION_MARKS, LEFT_OUT, BOOKMARKS }
 
     /** The views: three on the surface's areas, and the Graph, a tree the card hosts in their place. */
     enum View { READING, SOURCE, PAGE_LAYOUT, GRAPH }
@@ -336,7 +347,7 @@ public final class DocumentSurfaceView {
     private final Host host;
     private final DocumentSurface surface;
     private final Map<Long, Image> badges = new HashMap<>();
-    private final Set<Layer> layers = EnumSet.of(Layer.DATES, Layer.STAMPS, Layer.COMMENTS, Layer.ANNOTATION_MARKS);
+    private final Set<Layer> layers = EnumSet.of(Layer.DATES, Layer.STAMPS, Layer.COMMENTS, Layer.ANNOTATION_MARKS, Layer.BOOKMARKS);
     /** The shown assembly's conditional directives, read when first asked for. */
     private DocumentConditions conditions;
     /** With {@link Layer#LEFT_OUT} on: each showing with the passages its conditionals leave out left in, the directives' own lines gone. */
@@ -377,6 +388,8 @@ public final class DocumentSurfaceView {
     private final Map<DocumentAssembly.Member, Map<Long, StoredBlock>> parents = new java.util.IdentityHashMap<>();
     private final CheckMenuItem signItem = new CheckMenuItem("Sign annotations");
     private final MenuItem editItem = new MenuItem("Edit block");
+    /** Bookmark…: names the selected lines, so the side panel's Bookmarks list finds them again; Rename Bookmark… on a bookmarked line. */
+    private final MenuItem bookmarkItem = new MenuItem("Bookmark…");
     private final MenuItem deleteItem = new MenuItem("Delete block…");
     private final Menu insertMenu = new Menu("Insert");
     private final Menu formatMenu = new Menu("Format");
@@ -642,6 +655,8 @@ public final class DocumentSurfaceView {
         final javafx.beans.property.BooleanProperty anchored = new javafx.beans.property.SimpleBooleanProperty(false);
         /** A heading's fold mark in the left margin; null for any other area. */
         Label foldMark;
+        /** The left margin's bookmark mark, shown while a bookmark begins on one of the area's lines and the Bookmarks layer is on. */
+        Label bookmarkMark;
         /** The line that says what is folded, while the area anchors a fold. */
         HBox foldLine;
         /** What a run's first block hid to make way for its fold line, each node with the visible and managed it had, to be given back. */
@@ -1419,6 +1434,9 @@ public final class DocumentSurfaceView {
             return;
         }
         Area topArea = shown.get(top);
+        if (view == View.READING || view == View.SOURCE) {
+            host.readingMoved();                                 // the side panel reads where the reader is now
+        }
         headerSection.setText(view == View.SOURCE ? "Source" : topArea.section);
         if (view == View.READING) {
             showRunningStamps(introducers(topArea));
@@ -1606,6 +1624,15 @@ public final class DocumentSurfaceView {
             number.setStyle("-fx-text-fill: #8a8782;");
             row.getChildren().add(number);
             StoredLine line = held ? chunk.lines.get(paragraph) : null;
+            String bookmark = line == null || !layers.contains(Layer.BOOKMARKS) ? null : host.bookmarkedLines().get(line.nid());
+            if (bookmark != null) {
+                org.kordamp.ikonli.javafx.FontIcon icon = new org.kordamp.ikonli.javafx.FontIcon("mdi2b-bookmark");
+                icon.setIconSize(10);
+                icon.setIconColor(BOOKMARK_COLOR);
+                number.setGraphic(icon);
+                number.setGraphicTextGap(1);
+                number.setTooltip(new Tooltip(bookmark));
+            }
             long stamp = line == null ? 0 : committedStamp(line);
             if (stamp != 0 && (paragraph == 0 || committedStamp(chunk.lines.get(paragraph - 1)) != stamp)) {
                 // the identicon stands where the STAMP changes, and at the head of every chunk
@@ -2290,6 +2317,176 @@ public final class DocumentSurfaceView {
                 settleOn(i, 3);
                 return;
             }
+        }
+    }
+
+    // ── the side panel ────────────────────────────────────────────────────────
+
+    /** The ordinal of an area's first line, or -1 for an area with none. */
+    private int firstOrdinal(Area area) {
+        return area.lines.isEmpty() ? -1 : ordinal(area, area.lines.getFirst().nid());
+    }
+
+    /** The Reading view's first area of a block in a document of the assembly, one with lines; null for none. */
+    private Area readingArea(long blockNid, DocumentAssembly.Member member) {
+        for (Area area : areas) {
+            if (area.block != null && area.block.nid() == blockNid && !area.lines.isEmpty() && !area.frontList
+                    && (member == null || area.member == null || area.member.equals(member))) {
+                return area;
+            }
+        }
+        return null;
+    }
+
+    /** @return the document's headings as it reads them, each with the ordinal of its line, for the side panel's Contents */
+    List<DocumentLists.Heading> panelHeadings() {
+        List<DocumentLists.Heading> out = new ArrayList<>();
+        for (Captions.Heading heading : captions.headings()) {
+            Area area = readingArea(heading.block(), heading.member());
+            if (area != null) {
+                out.add(new DocumentLists.Heading(heading.level(), heading.read(), firstOrdinal(area)));
+            }
+        }
+        return out;
+    }
+
+    /** @return the captions of the document's figures or tables as it numbers them, each with the ordinal of its block's first line */
+    List<DocumentLists.Captioned> panelCaptions(Captions.Kind kind) {
+        List<DocumentLists.Captioned> out = new ArrayList<>();
+        for (Captions.Caption caption : captions.of(kind)) {
+            Area area = readingArea(caption.block(), caption.member());
+            if (area != null) {
+                out.add(new DocumentLists.Captioned(caption.text(), firstOrdinal(area)));
+            }
+        }
+        return out;
+    }
+
+    /** @return the index terms written in what the document reads, each where it stands and in which section */
+    List<DocumentLists.Term> panelIndexTerms() {
+        List<DocumentLists.Term> out = new ArrayList<>();
+        for (Area area : areas) {
+            if (area.frontList) {
+                continue;
+            }
+            for (StoredLine line : area.lines) {
+                for (List<String> terms : DocumentLists.terms(line.text())) {
+                    out.add(new DocumentLists.Term(terms, ordinal(area, line.nid()), area.section == null ? "" : area.section));
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The area of a view that shows a line: the one holding it, or where it is not shown, as a
+     * block's attribute or anchor line is not, the first area after it, else the last before it.
+     *
+     * @param shown   the view's areas
+     * @param ordinal the line's ordinal
+     * @return the area's index, or -1 for none
+     */
+    private int areaShowing(List<Area> shown, int ordinal) {
+        int after = -1;
+        int before = -1;
+        for (int i = 0; i < shown.size(); i++) {
+            Area area = shown.get(i);
+            if (area.frontList || area.lines.isEmpty()) {
+                continue;
+            }
+            for (StoredLine line : area.lines) {
+                int o = ordinal(area, line.nid());
+                if (o == ordinal) {
+                    return i;
+                }
+                if (o > ordinal && after < 0) {
+                    after = i;
+                }
+                if (o < ordinal) {
+                    before = i;
+                }
+            }
+        }
+        return after >= 0 ? after : before;
+    }
+
+    /** @return the section heading the line is under, as the Reading view names it; empty before the first */
+    String sectionAt(int ordinal) {
+        int i = areaShowing(areas, ordinal);
+        return i < 0 || areas.get(i).section == null ? "" : areas.get(i).section;
+    }
+
+    /** @return a line's words as they read, the markup that prints nothing left out */
+    String wordsAt(int ordinal) {
+        if (assembly == null || ordinal < 0 || ordinal >= assembly.lines().size()) {
+            return "";
+        }
+        String text = printProse(assembly.lines().get(ordinal).text());
+        return text.replaceAll("\\[\\[[^\\]]*\\]\\]", "").replaceAll("<<[^>]*>>", "").replaceAll("^=+\\s+", "")
+                .replaceAll("^\\s*(\\*+|-|\\.+|\\d+\\.)\\s+", "").replaceAll("[*_`#]", "").strip();
+    }
+
+    /**
+     * Selects the lines a go-to goes to: the card then puts the first in the middle of the view
+     * shown, as a view switch puts a place ({@link LinePlace}), and the Graph view follows the
+     * selection.
+     *
+     * @param first the ordinal of the first line
+     * @param last  the ordinal of the last
+     * @return the Reading view's block that shows the first line, which the card marks; -1 in another view, or for none
+     */
+    int goTo(int first, int last) {
+        if (assembly == null || first < 0 || first >= assembly.lines().size()) {
+            return -1;
+        }
+        clearExact();
+        reselect = null;
+        selection = new LineSelection(first, Math.clamp(last, first, assembly.lines().size() - 1));
+        render();
+        int shownBlock = view == View.READING ? areaShowing(areas, first) : -1;
+        host.selectionChanged();
+        return shownBlock;
+    }
+
+    /**
+     * Changes one line of the document as an edit of its block, saved as any edit in place is:
+     * pending until it is committed. The line must be one the Reading view draws in a block that
+     * can be edited.
+     *
+     * @param ordinal the line's ordinal
+     * @param change  the line's new text from its text
+     * @return whether the edit was saved
+     */
+    boolean editLine(int ordinal, java.util.function.UnaryOperator<String> change) {
+        if (assembly == null || ordinal < 0 || ordinal >= assembly.lines().size() || past) {
+            return false;
+        }
+        long nid = assembly.lines().get(ordinal).nid();
+        for (Area area : areas) {
+            if (!area.editable || area.block == null || area.structured != null || !area.cells.isEmpty() || area.frontList
+                    || area.lines.stream().noneMatch(line -> line.nid() == nid && ordinal(area, nid) == ordinal)) {
+                continue;
+            }
+            List<StoredLine> stored = area.saved();
+            List<String> texts = new ArrayList<>(stored.stream().map(StoredLine::text).toList());
+            for (int i = 0; i < stored.size(); i++) {
+                if (stored.get(i).nid() == nid) {
+                    texts.set(i, change.apply(texts.get(i)));
+                    if (editing != null) {
+                        cancelEdit(editing);
+                    }
+                    host.saveEdit(area.block, String.join("\n", texts));
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** The bookmarks changed: the margins mark them again. */
+    void bookmarksChanged() {
+        if (assembly != null) {
+            redecorate();
         }
     }
 
@@ -4352,7 +4549,8 @@ public final class DocumentSurfaceView {
         ((Region) slot).setMinWidth(FOLD_MARK_WIDTH);
         ((Region) slot).setPrefWidth(FOLD_MARK_WIDTH);
         ((Region) slot).setMaxWidth(FOLD_MARK_WIDTH);
-        HBox box = new HBox(2, area.date, slot);
+        area.bookmarkMark = bookmarkMark();
+        HBox box = new HBox(2, area.bookmarkMark, area.date, slot);
         box.setAlignment(Pos.TOP_RIGHT);
         box.setPadding(new Insets(0, 2, 0, 0));
         return box;
@@ -4360,6 +4558,33 @@ public final class DocumentSurfaceView {
 
     /** The width of the fold mark's slot beside a date. */
     private static final double FOLD_MARK_WIDTH = 12;
+    /** The colour of a bookmark's mark in the margins. */
+    private static final Color BOOKMARK_COLOR = Color.web("#3b6ea8");
+
+    /** A bookmark's mark for the left margin, hidden until a bookmark begins on the area's lines. */
+    private static Label bookmarkMark() {
+        org.kordamp.ikonli.javafx.FontIcon icon = new org.kordamp.ikonli.javafx.FontIcon("mdi2b-bookmark");
+        icon.setIconSize(12);
+        icon.setIconColor(BOOKMARK_COLOR);
+        Label mark = new Label("", icon);
+        mark.getStyleClass().add("stamped-document-bookmark-mark");
+        mark.setPadding(new Insets(3, 0, 0, 0));
+        mark.setVisible(false);
+        mark.setManaged(false);
+        return mark;
+    }
+
+    /** Shows the area's bookmark mark when a bookmark begins on one of its lines, naming the bookmarks in its tooltip. */
+    private void markBookmarks(Area area) {
+        if (area.bookmarkMark == null) {
+            return;
+        }
+        List<String> names = layers.contains(Layer.BOOKMARKS) ? area.lines.stream()
+                .map(line -> host.bookmarkedLines().get(line.nid())).filter(java.util.Objects::nonNull).distinct().toList() : List.of();
+        area.bookmarkMark.setVisible(!names.isEmpty());
+        area.bookmarkMark.setManaged(!names.isEmpty());
+        area.bookmarkMark.setTooltip(names.isEmpty() ? null : new Tooltip(String.join("\n", names)));
+    }
 
     /**
      * How tall an area is expected to stand before it is built: a line of text for each source
@@ -5460,6 +5685,7 @@ public final class DocumentSurfaceView {
                 marginalia.getChildren().add(mark("◦ " + queued, "#b26a00", queued + " line(s) still to review: introduced, affirmed by no one"));
             }
         }
+        markBookmarks(area);
         readAgainstAbove(area);
         fillNotes(area);
     }
@@ -6130,6 +6356,9 @@ public final class DocumentSurfaceView {
         refreshInsertMenu();
         refreshFoldMenu(area);
         layerItems.forEach((layer, item) -> item.setSelected(layers.contains(layer)));
+        bookmarkItem.setDisable(selection == null || assembly == null);
+        bookmarkItem.setText(selection != null && assembly != null && selection.min() < assembly.lines().size()
+                && host.bookmarkedLines().containsKey(assembly.lines().get(selection.min()).nid()) ? "Rename Bookmark…" : "Bookmark…");
         signItem.setSelected(host.signsAnnotations());
         viewItems.forEach((candidate, item) -> item.setSelected(candidate == view));
         menu.show(at, screenX, screenY);
@@ -6974,6 +7203,7 @@ public final class DocumentSurfaceView {
                 case REVIEW_QUEUE -> "Review queue";
                 case ANNOTATION_MARKS -> "Annotation marks";
                 case LEFT_OUT -> "Passages left out";
+                case BOOKMARKS -> "Bookmarks";
             });
             item.setId("stampedDocumentMenuLayer" + layer.name());
             item.setOnAction(e -> host.layerRequested(layer, item.isSelected()));
@@ -6985,7 +7215,9 @@ public final class DocumentSurfaceView {
         MenuItem print = item("Print to PDF…", "stampedDocumentMenuPrintPdf", host::printPdf);
         signItem.setId("stampedDocumentSignAnnotations");
         signItem.setOnAction(e -> host.setSignsAnnotations(signItem.isSelected()));
-        menu.getItems().addAll(affirm, refute, comment, retract, new SeparatorMenuItem(), editItem, deleteItem, new SeparatorMenuItem(), insertMenu,
+        bookmarkItem.setId("stampedDocumentBookmark");
+        bookmarkItem.setOnAction(e -> host.bookmarkSelection());
+        menu.getItems().addAll(affirm, refute, comment, retract, bookmarkItem, new SeparatorMenuItem(), editItem, deleteItem, new SeparatorMenuItem(), insertMenu,
                 formatMenu, new SeparatorMenuItem(), foldMenu, layersMenu, new SeparatorMenuItem());
         menu.getItems().addAll(viewItems.values());
         menu.getItems().addAll(new SeparatorMenuItem(), history, print, signItem);

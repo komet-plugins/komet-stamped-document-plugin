@@ -1,4 +1,5 @@
 * xref:stamped-document.adoc[]
 ** xref:opening-a-document.adoc[]
+** xref:side-panel.adoc[]
 * xref:kinds-of-data.adoc[]
 * xref:stores.adoc[]
