@@ -603,6 +603,23 @@ public final class LineRunModel extends StyledTextModelViewOnlyBase {
         default Color highlight(StoredLine line) {
             return null;
         }
+
+        /**
+         * Parts of a run drawn on a highlight of their own, over the run's: the words a reader had
+         * selected in another view, where they stand in this one ({@link LinePlace}).
+         *
+         * @param line  the run's line
+         * @param drawn the run's text as drawn
+         * @return {@code {from, to}} offsets in the drawn text; none by default
+         */
+        default List<int[]> marked(StoredLine line, String drawn) {
+            return List.of();
+        }
+
+        /** @return the highlight of the {@link #marked} parts */
+        default Color markedHighlight() {
+            return Color.web("#F5B301", 0.55);
+        }
     }
 
     private final Spec spec;
@@ -680,6 +697,13 @@ public final class LineRunModel extends StyledTextModelViewOnlyBase {
                 Color highlight = decoration.highlight(line.line());
                 if (highlight != null && !drawn.isEmpty()) {
                     builder.addHighlight(start, drawn.length(), highlight);
+                }
+                for (int[] part : decoration.marked(line.line(), drawn)) {
+                    int from = Math.clamp(part[0], 0, drawn.length());
+                    int to = Math.clamp(part[1], from, drawn.length());
+                    if (to > from) {
+                        builder.addHighlight(start + from, to - from, decoration.markedHighlight());
+                    }
                 }
                 if (decoration.wavy(line.line()) && !drawn.isEmpty()) {
                     builder.addWavyUnderline(start, drawn.length(), Color.web("#c62828"));

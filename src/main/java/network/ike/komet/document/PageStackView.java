@@ -437,6 +437,35 @@ public final class PageStackView extends ScrollPane {
     }
 
     /**
+     * Where a unit's line is drawn, in the scene: at the page's text column and the line's top,
+     * as tall as the line is to the next line on the page.
+     *
+     * @param unit       the unit
+     * @param lineOfUnit which line of it
+     * @param left       the text column's left edge on the page, in the page's points
+     * @return the bounds; empty when no page holds the line
+     */
+    Optional<javafx.geometry.Bounds> lineInScene(int unit, int lineOfUnit, double left) {
+        if (content == null) {
+            return Optional.empty();
+        }
+        for (int p = 0; p < sheets.size(); p++) {
+            List<Place> places = content.places(p);
+            for (int i = 0; i < places.size(); i++) {
+                Place place = places.get(i);
+                if (place.unit() == unit && place.lineOfUnit() == lineOfUnit) {
+                    double next = i + 1 < places.size() ? places.get(i + 1).top() : place.top() + 14;
+                    double tall = Math.clamp(next - place.top(), 8, 28);
+                    Node sheet = sheets.get(p);
+                    return sheet.getScene() == null ? Optional.empty()
+                            : Optional.of(sheet.localToScene(new javafx.geometry.BoundingBox(left, place.top(), 1, tall)));
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
      * Scrolls so a unit's line stands at a height in the viewport: how the pages put the line a
      * reader was looking at in another view where it stood there.
      *

@@ -225,6 +225,10 @@ public final class DocumentSurfaceView {
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.systemDefault());
     private static final Pattern MARKER = Pattern.compile("^\\s*(\\*+|-|\\.+|\\d+\\.)\\s+");
     private static final Color HOVER_HIGHLIGHT = Color.web("#FFE082");
+    /** Behind the line a switch of view kept ({@link LinePlace}), until the reader clicks past it; the words carried with it on a deeper one. */
+    private static final Color PLACE_HIGHLIGHT = Color.web("#FFF0C2");
+    /** The width of the Source view's column of figure, table and section numbers, beside the lines that title them. */
+    private static final double LEDGER_LABELS = 84;
     private static final Font SMALL = Font.font(11);
     /** Lines per ledger area: a content-height {@code RichTextArea} stops growing at the incubator's 10,000 px safeguard. */
     private static final int LEDGER_CHUNK = 200;
@@ -1064,6 +1068,7 @@ public final class DocumentSurfaceView {
 
     private void show(DocumentAssembly shown, boolean keep) {
         hidePopover();
+        clearMarkedLines();                                      // what a switch marked is lines of the reading it was made in
         refocus = null;
         reselected = null;
         if (keep) {
@@ -1118,6 +1123,7 @@ public final class DocumentSurfaceView {
         String title = document.attributes().isEmpty() ? "" : document.attributes().getFirst();
         network.ike.komet.document.print.DocumentModel.Lists matter = network.ike.komet.document.print.StoredDocumentModel.lists(document);
         captions = Captions.of(shown, DocumentSurfaceView::isFigure, matter.sectionNumbers() ? matter.sectionLevels() : 0);
+        labelLines(shown);
         List<Object> read = readBy(shown);
         keeping = sameAsShown && !drawn.isEmpty() && read.equals(drawnUnder);
         drawnUnder = read;
@@ -1518,6 +1524,7 @@ public final class DocumentSurfaceView {
             source.numbers = numbers;
             source.area.setId(chunkIndex == 0 ? "stampedDocumentSource" : "stampedDocumentSource" + chunkIndex);
             source.area.setLeftDecorator(new LedgerDecorator(source));
+            source.area.setRightDecorator(lineLabels.isEmpty() ? null : new LedgerLabels(source));
             // every line of a ledger is one unwrapped row of the one font, so how tall a chunk stands is known before it is built
             double room = chunk.size() * ledgerPitch() + ledgerChrome;
             if (previous != null && previous != member) {
@@ -1594,6 +1601,115 @@ public final class DocumentSurfaceView {
     private static final double LEDGER_IDENTICON = 12;
 
     /** The ledger's left column: the line's number in its file, introducing identicon, annotation mark, and the committer's mark. */
+    /**
+     * The Source view's right-hand column: beside a line that titles a figure or table, the number
+     * the document gives it ({@code Figure 13}), and beside a numbered heading its section number.
+     * Those numbers are worked out when the document is read, so the source never has them; this
+     * column lets a reader find in the Source view the figure the Reading view or the pages number.
+     */
+    private final class LedgerLabels implements SideDecorator {
+        private final Area chunk;
+
+        LedgerLabels(Area chunk) {
+            this.chunk = chunk;
+        }
+
+        @Override
+        public double getPrefWidth(double viewWidth) {
+            return LEDGER_LABELS;
+        }
+
+        @Override
+        public Node getMeasurementNode(int index) {
+            return getNode(index);
+        }
+
+        @Override
+        public Node getNode(int paragraph) {
+            String label = paragraph >= 0 && paragraph < chunk.lines.size()
+                    ? lineLabels.getOrDefault(chunk.member, Map.of()).getOrDefault(chunk.lines.get(paragraph).nid(), "") : "";
+            Label number = new Label(label);
+            number.setFont(Font.font("Menlo", javafx.scene.text.FontWeight.BOLD, 11));
+            number.setStyle("-fx-text-fill: #34465f;");
+            number.setPadding(new Insets(0, 2, 0, 8));
+            number.setMaxWidth(LEDGER_LABELS);
+            if (!label.isEmpty()) {
+                number.getStyleClass().add("stamped-document-source-label");
+            }
+            return number;
+        }
+    }
+
+    /** By showing, the number a line titles that its source does not say: a captioned block's title line's, a numbered heading's. */
+    private final Map<DocumentAssembly.Member, Map<Long, String>> lineLabels = new java.util.IdentityHashMap<>();
+    /** {@code .Title}, the line that titles the block beneath it. */
+    private static final Pattern TITLE_LINE = Pattern.compile("^\\.[^\\s.].*$");
+    /** {@code == Heading}, a heading's line. */
+    private static final Pattern HEADING_LINE = Pattern.compile("^=+\\s+\\S.*$");
+
+    /** Reads the numbers the Source view writes beside the lines that title them, from the captions and headings of a reading. */
+    private void labelLines(DocumentAssembly shown) {
+        lineLabels.clear();
+        for (Captions.Caption caption : captions.all()) {
+            if (caption.labeled()) {
+                labelLine(caption.member(), caption.block(), TITLE_LINE, caption.label());
+            }
+        }
+        for (Captions.Heading heading : captions.headings()) {
+            if (!heading.number().isEmpty()) {
+                labelLine(heading.member(), heading.block(), HEADING_LINE, heading.number());
+            }
+        }
+    }
+
+    private void labelLine(DocumentAssembly.Member member, long blockNid, Pattern line, String label) {
+        if (member == null) {
+            return;
+        }
+        StoredDocument read = reads(member);
+        StoredBlock block = read.blocks().get(blockNid);
+        if (block == null) {
+            return;
+        }
+        for (long nid : block.members()) {
+            Optional<StoredLine> found = read.line(nid);
+            if (found.isPresent() && line.matcher(found.get().text().strip()).matches()) {
+                lineLabels.computeIfAbsent(member, m -> new HashMap<>()).put(nid, label);
+                return;
+            }
+        }
+    }
+
+    /**
+     * The number the Source view writes beside a line; for tests.
+     *
+     * @param ordinal the line
+     * @return its label, {@code Table 1} or {@code 2.1}; empty for a line with none
+     */
+    String sourceLabel(int ordinal) {
+        int[] found = areaHolding(sources, ordinal);
+        if (found == null || found[1] != ordinal) {
+            return "";
+        }
+        Area chunk = sources.get(found[0]);
+        return lineLabels.getOrDefault(chunk.member, Map.of()).getOrDefault(assembly.lines().get(ordinal).nid(), "");
+    }
+
+    /**
+     * The number the document gives a block: a captioned figure's or table's label, a numbered heading's number.
+     *
+     * @param blockNid the block
+     * @return {@code Figure 13} or {@code 2.1}; empty for a block with none
+     */
+    Optional<String> numberOf(long blockNid) {
+        Optional<String> caption = captions.of(blockNid).filter(Captions.Caption::labeled).map(Captions.Caption::label);
+        if (caption.isPresent()) {
+            return caption;
+        }
+        String number = captions.number(blockNid);
+        return number.isEmpty() ? Optional.empty() : Optional.of(number);
+    }
+
     private final class LedgerDecorator implements SideDecorator {
         private final Area chunk;
 
@@ -2879,6 +2995,190 @@ public final class DocumentSurfaceView {
      */
     double heightOf(int ordinal) {
         return view == View.READING || view == View.SOURCE ? heightOfLine(shownAreas(), ordinal) : Double.NaN;
+    }
+
+    // ── marking the place a switch kept ───────────────────────────────────────
+
+    /** The lines a switch of view marked where they now stand, -1 for none; and the words carried with them. */
+    private int markedFrom = -1;
+    private int markedTo = -1;
+    private String markedWords = "";
+
+    /** Whether an area draws a line among the marked ones. */
+    private boolean marked(Area area, StoredLine line) {
+        if (markedFrom < 0) {
+            return false;
+        }
+        int ordinal = ordinal(area, line.nid());
+        return ordinal >= markedFrom && ordinal <= markedTo;
+    }
+
+    /**
+     * Marks the lines a switch of view kept, in every view's text: a light highlight behind them,
+     * and a deeper one behind the words carried with them where those stand in each line. The
+     * marks stay until {@link #clearMarkedLines}: the card clears them when the reader clicks past,
+     * as it does what Show marks.
+     *
+     * @param from  the first line
+     * @param to    the last line, the first or later
+     * @param words the words carried with them, empty for none
+     */
+    void markLines(int from, int to, String words) {
+        clearMarkedLines();
+        if (from < 0 || assembly == null) {
+            return;
+        }
+        markedFrom = from;
+        markedTo = Math.max(from, to);
+        markedWords = words == null ? "" : words.strip();
+        redecorateMarked(markedAreas());
+    }
+
+    /** Takes the marks of {@link #markLines} away. */
+    void clearMarkedLines() {
+        if (markedFrom < 0) {
+            return;
+        }
+        List<Area> were = markedAreas();
+        markedFrom = -1;
+        markedTo = -1;
+        markedWords = "";
+        redecorateMarked(were);
+    }
+
+    /** @return the marked lines, {@code {from, to}}, or null for none; for tests */
+    int[] markedLines() {
+        return markedFrom < 0 ? null : new int[] {markedFrom, markedTo};
+    }
+
+    /**
+     * A line's text as the view shown draws it, where the carried words are looked for; for tests.
+     *
+     * @param ordinal the line
+     * @return the text; empty where the view does not draw the line as text
+     */
+    String drawnLine(int ordinal) {
+        int[] found = view == View.READING || view == View.SOURCE ? areaHolding(shownAreas(), ordinal) : null;
+        if (found == null || found[1] != ordinal) {
+            return "";
+        }
+        Area area = shownAreas().get(found[0]);
+        long nid = assembly.lines().get(ordinal).nid();
+        if (area.model != null) {
+            for (LineRun run : area.model.runs()) {
+                if (run.nid() == nid) {
+                    String text = area.model.getPlainText(run.paragraph());
+                    return text.substring(Math.clamp(run.start(), 0, text.length()), Math.clamp(run.end(), 0, text.length()));
+                }
+            }
+        }
+        return "";
+    }
+
+    /** The areas of every view that draw a marked line, a page's lines among them once built. */
+    private List<Area> markedAreas() {
+        List<Area> found = new ArrayList<>();
+        for (List<Area> list : List.of(areas, sources, pages)) {
+            for (Area area : list) {
+                if (area.model != null && area != editing && area.lines.stream().anyMatch(line -> marked(area, line))) {
+                    found.add(area);
+                }
+            }
+        }
+        return found;
+    }
+
+    private void redecorateMarked(List<Area> changed) {
+        for (Area area : changed) {
+            area.decorate();
+            applySelection(area);
+        }
+    }
+
+    /**
+     * Where the Reading or Source view draws a line, in the scene: the left edge of the column its
+     * block stands in, and its row from the top of the row it begins in, at most a few rows tall.
+     *
+     * @param ordinal the line
+     * @return the bounds; empty in another view, where the line is not drawn, or where its block is not built
+     */
+    Optional<javafx.geometry.Bounds> lineInScene(int ordinal) {
+        if (view != View.READING && view != View.SOURCE) {
+            return Optional.empty();
+        }
+        List<Area> shown = shownAreas();
+        int[] found = areaHolding(shown, ordinal);
+        if (found == null || found[0] >= surface.blockCount() || !surface.block(found[0]).isRealized()) {
+            return Optional.empty();
+        }
+        Area area = shown.get(found[0]);
+        Node block = surface.block(found[0]).stackNode();
+        if (block == null || block.getScene() == null) {
+            return Optional.empty();
+        }
+        double[] span = lineSpan(area, block, found[1]);
+        javafx.geometry.Bounds row = block.localToScene(new javafx.geometry.BoundingBox(0, span[0], 1, Math.max(1, span[1] - span[0])));
+        Node column = area.holder != null && area.holder.getScene() != null ? area.holder : block;
+        double left = column.localToScene(column.getBoundsInLocal()).getMinX();
+        return Optional.of(new javafx.geometry.BoundingBox(left, row.getMinY(), 1, row.getHeight()));
+    }
+
+    /**
+     * What the Reading or Source view draws a line in when the line's words are not drawn as
+     * text: a figure, a structured kind's control, a table's row. The card frames it in Show's colour.
+     *
+     * @param ordinal the line
+     * @return the node; empty where the line's words are text, or the line is not drawn
+     */
+    Optional<Node> figureOf(int ordinal) {
+        if (view != View.READING && view != View.SOURCE) {
+            return Optional.empty();
+        }
+        List<Area> shown = shownAreas();
+        int[] found = areaHolding(shown, ordinal);
+        if (found == null || found[1] != ordinal) {
+            return Optional.empty();
+        }
+        Area area = shown.get(found[0]);
+        if (measurable(area) != null) {
+            return Optional.empty();
+        }
+        Node figure = area.holder != null ? area.holder : area.structuredView;   // the column: the figure with its caption
+        return figure == null || figure.getScene() == null ? Optional.empty() : Optional.of(figure);
+    }
+
+    /**
+     * What a hover on the eye says about a line: its words as the Reading view reads them, the
+     * section it is in, and the number of the figure or table it belongs to.
+     *
+     * @param ordinal the line
+     * @return what to say
+     */
+    PlaceEye.Info placeInfo(int ordinal) {
+        if (assembly == null || ordinal < 0 || ordinal >= assembly.lines().size()) {
+            return new PlaceEye.Info("", "", "");
+        }
+        StoredLine line = assembly.lines().get(ordinal);
+        int[] found = areaHolding(areas, ordinal);
+        if (found == null || found[1] != ordinal) {
+            return new PlaceEye.Info(line.text(), "", "");
+        }
+        Area area = areas.get(found[0]);
+        String words = line.text();
+        if (area.model != null && measurable(area) != null) {
+            for (LineRun run : area.model.runs()) {
+                if (run.nid() == line.nid()) {
+                    String text = area.model.getPlainText(run.paragraph());
+                    words = text.substring(Math.clamp(run.start(), 0, text.length()), Math.clamp(run.end(), 0, text.length()));
+                    break;
+                }
+            }
+        }
+        String label = "";
+        for (StoredBlock block = area.block; block != null && label.isEmpty(); block = parentOf(area.member, block)) {
+            label = captions.of(block.nid()).filter(Captions.Caption::labeled).map(Captions.Caption::label).orElse("");
+        }
+        return new PlaceEye.Info(words.strip(), area.section == null ? "" : area.section, label);
     }
 
     /**
@@ -6172,7 +6472,15 @@ public final class DocumentSurfaceView {
 
             @Override
             public Color highlight(StoredLine line) {
-                return highlighted != 0 && line.introduced() != null && line.introduced().nid() == highlighted ? HOVER_HIGHLIGHT : null;
+                if (highlighted != 0 && line.introduced() != null && line.introduced().nid() == highlighted) {
+                    return HOVER_HIGHLIGHT;
+                }
+                return DocumentSurfaceView.this.marked(area, line) ? PLACE_HIGHLIGHT : null;
+            }
+
+            @Override
+            public List<int[]> marked(StoredLine line, String drawn) {
+                return !markedWords.isEmpty() && DocumentSurfaceView.this.marked(area, line) ? PlaceWords.ranges(drawn, markedWords) : List.of();
             }
         };
     }
@@ -6188,6 +6496,7 @@ public final class DocumentSurfaceView {
         for (Area source : sources) {
             source.decorate();
             source.area.setLeftDecorator(new LedgerDecorator(source));
+            source.area.setRightDecorator(lineLabels.isEmpty() ? null : new LedgerLabels(source));
         }
         for (Area page : pages) {
             page.decorate();

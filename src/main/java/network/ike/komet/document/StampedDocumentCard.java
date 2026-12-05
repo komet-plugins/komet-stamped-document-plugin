@@ -332,6 +332,11 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
     private PageStackView pageStack;
     /** The reader's place as it is carried from view to view, so switching back and forth returns to it. */
     private final ViewPlaces places = new ViewPlaces();
+    /** The eye beside the line a switch of view kept, in a layer over the centre. */
+    private final PlaceEye placeEye = new PlaceEye();
+    /** The place last put in a view, and the words carried with it: a switch onward that carries that place carries them too. */
+    private LinePlace lastPlaced;
+    private PlaceWords carriedWords = PlaceWords.NONE;
     /** The Graph view: a tree over the shown assembly, in the surface's place while it is chosen. */
     private DocumentGraphView graph;
     /** The Graph view's three modes as one segmented control, on the toolbar while the graph is shown. */
@@ -870,10 +875,11 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                 // the line the reader is looking at, read while the view they are leaving still shows it, is put
                 // where it stood in the view they come to, so they need not look for their place (LinePlace)
                 Optional<LinePlace> place = places.take(linePlace());
+                PlaceWords words = placeWords(place);                  // the words selected, read before the view that draws them goes
                 applyMeasure();
                 surface.setView(is);
                 showCenter(is);
-                place.ifPresent(this::placeLine);
+                place.ifPresent(at -> placeLine(at, words, true));
                 find(false);                                       // the matches are of the view shown
             }
         });
@@ -900,8 +906,9 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                 // the tree is built again in another mode: the row the reader was looking at is put back by its line
                 Optional<LinePlace> place = surface != null && surface.view() == DocumentSurfaceView.View.GRAPH
                         ? places.take(graph.linePlace()) : Optional.empty();
+                PlaceWords words = placeWords(place);
                 graph.setMode(is);
-                place.ifPresent(this::placeLine);
+                place.ifPresent(at -> placeLine(at, words, true));
                 find(false);                                       // the tree is built again: its rows are found again
             }
         });
@@ -1590,7 +1597,17 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         });
         buildFindBar();
         host.setTop(new VBox(repositoryPanel, materializing, findBar, replaceBar));
-        center.getChildren().setAll(documentArea.fxObject());
+        center.getChildren().setAll(documentArea.fxObject(), placeEye.layer());
+        // The eye says where the reader was until they move: a scroll, a key that moves the view, a new size.
+        center.addEventFilter(javafx.scene.input.ScrollEvent.SCROLL, e -> placeEye.hide());
+        center.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, e -> {
+            switch (e.getCode()) {
+                case PAGE_UP, PAGE_DOWN, UP, DOWN, HOME, END, SPACE -> placeEye.hide();
+                default -> { }
+            }
+        });
+        center.widthProperty().addListener((obs, was, is) -> placeEye.hide());
+        center.heightProperty().addListener((obs, was, is) -> placeEye.hide());
         host.setCenter(center);
         sidePanel = new DocumentSidePanel(sideHost(), sideListRemembered(), preferences().getDouble(PREF_SIDE_WIDTH, DocumentSidePanel.WIDTH));
         showSidePanel(sideButton.isSelected());
@@ -2215,12 +2232,31 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
     }
 
     /**
+     * Puts a place in the view shown and carries it, with no eye and no highlight: what a go-to
+     * from the side panel does, which marks its own target.
+     */
+    private void placeLine(LinePlace place) {
+        placeLine(place, PlaceWords.NONE, false);
+    }
+
+    /**
      * Puts a place taken in another view where it stood in the view now shown, and carries it
      * ({@link ViewPlaces}): until the reader moves, a switch onward takes this place again rather
      * than the view's reading of it.
+     *
+     * @param words the words carried with the place
+     * @param mark  whether to mark the place once it stands: the eye, the highlights
      */
-    private void placeLine(LinePlace place) {
-        Runnable placed = places.putting(place, this::linePlace);
+    private void placeLine(LinePlace place, PlaceWords words, boolean mark) {
+        Runnable carried = places.putting(place, this::linePlace);
+        lastPlaced = place;
+        carriedWords = words;
+        Runnable placed = () -> {
+            carried.run();
+            if (mark) {
+                markPlace(place, words);
+            }
+        };
         switch (surface.view()) {
             case READING, SOURCE -> surface.placeLine(place, placed);
             case GRAPH -> graph.placeLine(place, placed);
@@ -2232,6 +2268,63 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                 }
             }
         }
+    }
+
+    /**
+     * The words to carry with a place: those the reader has selected in one text, when the
+     * selection is the place; else, when the place is the one last carried into this view and
+     * the reader has not moved, the words carried with it then.
+     */
+    private PlaceWords placeWords(Optional<LinePlace> place) {
+        if (place.isEmpty() || surface == null) {
+            return PlaceWords.NONE;
+        }
+        int ordinal = place.get().ordinal();
+        Optional<LineSelection> selection = surface.selection();
+        String words = surface.selectedWords();
+        if (!words.isEmpty() && selection.isPresent() && selection.get().min() == ordinal) {
+            return new PlaceWords(words, selection.get().max());
+        }
+        return place.get().equals(lastPlaced) ? carriedWords : PlaceWords.NONE;
+    }
+
+    /**
+     * Marks the place a switch of view put, where it now stands (KEC, 2026-12-04: an eye "and or
+     * some type of temporary highlighting to orient to the same line"): the eye beside the line,
+     * the line's text on a light highlight and the words carried with it on a deeper one, a figure
+     * or a Graph row as Show marks it. The highlights stay until the reader clicks; the eye goes
+     * as soon as they move.
+     */
+    private void markPlace(LinePlace place, PlaceWords words) {
+        if (surface == null) {
+            return;
+        }
+        clearShown();
+        int from = place.ordinal();
+        int to = Math.max(from, words.to());
+        Optional<javafx.geometry.Bounds> line = Optional.empty();
+        switch (surface.view()) {
+            case READING, SOURCE -> {
+                surface.markLines(from, to, words.words());
+                line = surface.lineInScene(from);
+                surface.figureOf(from).ifPresent(figure -> {
+                    figure.getStyleClass().add(DocumentGraphView.KEPT_MARK);
+                    shownMarks.add(figure);
+                });
+            }
+            case PAGE_LAYOUT -> {
+                surface.markLines(from, to, words.words());
+                int[] at = surface.pageLineOf(from);
+                if (at != null && pageStack != null && pageGeometry != null) {
+                    line = pageStack.lineInScene(at[0], at[1], pageGeometry.contentLeft());
+                }
+            }
+            case GRAPH -> {
+                graph.markLines(from, to, words.words());
+                line = graph.rowInScene(from);
+            }
+        }
+        line.ifPresent(at -> placeEye.show(at, surface.placeInfo(from)));
     }
 
     /**
@@ -2296,7 +2389,10 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         boolean again = shown != null && PublicId.equals(shown.anchor(), loaded.document().anchor());
         if (!again) {
             places.forget();                                           // a place carried between views is a line of the document it was taken in
+            lastPlaced = null;
+            carriedWords = PlaceWords.NONE;
         }
+        placeEye.hide();                                               // the reading the eye pointed into is drawn again
         shown = loaded.document();
         assembly = opened.assembly();
         members = opened.members();
@@ -2468,6 +2564,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         if (view != null) {
             center.getChildren().add(over);
         }
+        center.getChildren().add(placeEye.layer());                  // the eye's layer stands over whichever view is shown
         area.setVisible(view == null);
         area.setManaged(view == null);
     }
@@ -2493,6 +2590,11 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             @Override
             public ViewCalculator view() {
                 return StampedDocumentCard.this.view();
+            }
+
+            @Override
+            public Optional<String> numberOf(long block) {
+                return surface == null ? Optional.empty() : surface.numberOf(block);
             }
 
             @Override
@@ -3339,7 +3441,8 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             surface.beginLineCheck(geometry.contentLeft());
             surface.layoutLines(layout, units);
             pageStack.show(content());
-            place.ifPresentOrElse(this::placeLine, () -> anchor.ifPresent(pageStack::restore));
+            boolean eyeShown = placeEye.showing();
+            place.ifPresentOrElse(at -> placeLine(at, placeWords(place), eyeShown), () -> anchor.ifPresent(pageStack::restore));
             surface.renderSelection();
             showPageIndicator();
             // The footer's line stays the document's: how the pages settled is detail.
@@ -3510,9 +3613,17 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
     private void clearShown() {
         shownGeneration++;
         for (Node mark : shownMarks) {
-            mark.getStyleClass().remove(SHOWN_MARK);
+            mark.getStyleClass().removeAll(SHOWN_MARK, DocumentGraphView.KEPT_MARK);
         }
         shownMarks.clear();
+        // and what a switch of view marked: the kept line's highlights, its Graph rows, its eye
+        if (surface != null) {
+            surface.clearMarkedLines();
+        }
+        if (graph != null) {
+            graph.clearMarks();
+        }
+        placeEye.hide();
     }
 
     /** The chips and the labels under a node that show a name. A text area's words are selected where they are, not marked here. */

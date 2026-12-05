@@ -303,3 +303,16 @@
 .stamped-document-shown {
     -fx-effect: dropshadow(gaussian, #F5B301, 14, 0.75, 0, 0);
 }
+
+/* What a switch of view kept, when it is a figure, a table's row or a Graph row rather than words: a frame
+   round it in Show's colour, on a light fill, until the person clicks. A halo round a whole figure outlines every
+   glyph of it. */
+.stamped-document-kept {
+    -fx-border-color: #F5B301;
+    -fx-border-width: 2;
+    -fx-border-radius: 6;
+    -fx-border-insets: -3;
+    -fx-background-color: rgba(255, 240, 194, 0.55);
+    -fx-background-radius: 6;
+    -fx-background-insets: -3;
+}

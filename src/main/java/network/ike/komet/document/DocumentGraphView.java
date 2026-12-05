@@ -170,6 +170,17 @@ final class DocumentGraphView {
         /** The member of the assembly the person is looking at. */
         void showingMember(DocumentAssembly.Member member);
 
+        /**
+         * The number the document gives a block, which the store does not hold: a captioned
+         * figure's or table's label, {@code Figure 13}, or a numbered heading's {@code 2.1}.
+         *
+         * @param block the block's nid
+         * @return the number; empty for a block with none, and by default
+         */
+        default Optional<String> numberOf(long block) {
+            return Optional.empty();
+        }
+
         /** Bookmarks the selected lines, asking for the bookmark's name, or renames the bookmark they begin with. */
         default void bookmarkSelection() { }
 
@@ -311,6 +322,7 @@ final class DocumentGraphView {
         hidePopover();
         nodeItems.clear();
         lineItems.clear();
+        marked.clear();                                          // the rows marked were the old tree's
         this.assembly = assembly;
         applying = true;
         try {
@@ -752,6 +764,97 @@ final class DocumentGraphView {
         done.run();
     }
 
+    /** What a switch of view marks its rows with: a frame in Show's colour that stays until the person clicks. */
+    static final String KEPT_MARK = "stamped-document-kept";
+    /** The rows a switch of view marked: the kept lines' rows, or those of them that hold the words carried. */
+    private final java.util.Set<TreeItem<Row>> marked = new java.util.HashSet<>();
+
+    /**
+     * Marks the rows of the lines a switch of view kept, as Show marks: the rows of the lines
+     * (in Elements mode, of the text and elements made of them), or, where words were carried,
+     * those of them that hold the words. The marks stay until {@link #clearMarks}.
+     *
+     * @param from  the first line
+     * @param to    the last line
+     * @param words the words carried with them, empty for none
+     */
+    void markLines(int from, int to, String words) {
+        clearMarks();
+        if (root == null || from < 0) {
+            return;
+        }
+        List<TreeItem<Row>> rows = new ArrayList<>();
+        lineItems.subMap(from, true, Math.max(from, to), true).values().forEach(rows::addAll);
+        if (rows.isEmpty()) {
+            Map.Entry<Integer, List<TreeItem<Row>>> before = lineItems.floorEntry(from);
+            if (before != null) {
+                rows.addAll(before.getValue());
+            }
+        }
+        if (words != null && !words.isBlank()) {
+            List<TreeItem<Row>> holding = rows.stream().filter(item -> !PlaceWords.ranges(rowText(item), words).isEmpty()).toList();
+            if (!holding.isEmpty()) {
+                rows = holding;
+            }
+        }
+        rows.forEach(DocumentGraphView::expandAncestors);
+        marked.addAll(rows);
+        tree.refresh();
+    }
+
+    /** The words a row shows: its node's text, or its label. */
+    private static String rowText(TreeItem<Row> item) {
+        DocumentGraph.Node node = item.getValue() == null ? null : item.getValue().node();
+        if (node == null) {
+            return "";
+        }
+        return node.markup() != null && !node.markup().text().isBlank() ? node.markup().text() : node.label();
+    }
+
+    /** Takes the marks of {@link #markLines} away. */
+    void clearMarks() {
+        if (!marked.isEmpty()) {
+            marked.clear();
+            tree.refresh();
+        }
+    }
+
+    /** @return how many rows are marked; for tests */
+    int markedRows() {
+        return marked.size();
+    }
+
+    /**
+     * Where the tree draws the first marked row, or else the row of a line, in the scene: the left
+     * edge of what the row shows and the row's top.
+     *
+     * @param ordinal the line, for when no row is marked
+     * @return the bounds; empty when the row is not drawn
+     */
+    Optional<javafx.geometry.Bounds> rowInScene(int ordinal) {
+        TreeItem<Row> item = marked.isEmpty() ? null : nodeItems.stream().filter(marked::contains).findFirst()
+                .orElse(marked.iterator().next());
+        if (item == null) {
+            Map.Entry<Integer, List<TreeItem<Row>>> entry = lineItems.floorEntry(ordinal);
+            item = entry == null || entry.getValue().isEmpty() ? null : entry.getValue().getFirst();
+        }
+        if (item == null || tree.getScene() == null) {
+            return Optional.empty();
+        }
+        tree.applyCss();
+        tree.layout();
+        Optional<javafx.scene.control.skin.VirtualFlow<?>> laid = flow();
+        int row = tree.getRow(item);
+        javafx.scene.control.IndexedCell<?> cell = laid.isEmpty() || row < 0 ? null : laid.get().getVisibleCell(row);
+        if (cell == null) {
+            return Optional.empty();
+        }
+        Node shown = cell.getGraphic() != null ? cell.getGraphic() : cell;
+        javafx.geometry.Bounds graphic = shown.localToScene(shown.getBoundsInLocal());
+        javafx.geometry.Bounds whole = cell.localToScene(cell.getBoundsInLocal());
+        return Optional.of(new javafx.geometry.BoundingBox(graphic.getMinX(), whole.getMinY(), 1, whole.getHeight()));
+    }
+
     /** @return how far down the viewport a row stands, 0 the top edge and 1 the bottom; NaN for a row not drawn */
     private static double heightOfRow(javafx.scene.control.skin.VirtualFlow<?> flow, int row) {
         javafx.scene.control.IndexedCell<?> cell = row < 0 ? null : flow.getVisibleCell(row);
@@ -1014,6 +1117,27 @@ final class DocumentGraphView {
             }
         }
 
+        /** The number the document gives a block row's block, {@code Figure 13} or {@code 2.1}, which the store does not hold. */
+        private Optional<Label> number(DocumentGraph.Node node) {
+            if (node.block() == null || node.kind() == Kind.LINE || node.kind() == Kind.RETIRED || node.kind() == Kind.VERSION) {
+                return Optional.empty();
+            }
+            return host.numberOf(node.block().nid()).map(number -> {
+                Label label = new Label(number);
+                label.setFont(Font.font("System", FontWeight.BOLD, 12));
+                label.setStyle("-fx-text-fill: #34465f;");
+                label.getStyleClass().add("stamped-document-graph-number");
+                return label;
+            });
+        }
+
+        /** Frames the row, in Show's colour, while it is one a switch of view kept. */
+        private void markIfKept(HBox box) {
+            if (getTreeItem() != null && marked.contains(getTreeItem())) {
+                box.getStyleClass().add(KEPT_MARK);
+            }
+        }
+
         private void nodeRow(NodeRow row) {
             DocumentGraph.Node node = row.node();
             NodeFacts facts = row.facts();
@@ -1064,6 +1188,7 @@ final class DocumentGraphView {
                 meaning.setStyle("-fx-text-fill: #8a8782;");
             }
             box.getChildren().add(meaning);
+            number(node).ifPresent(box.getChildren()::add);
             if (facts != null) {
                 facts.refinement().ifPresent(r -> box.getChildren().add(caption("· " + r.value(), "#34465f")));
                 Optional<Property> primary = facts.primary();
@@ -1083,6 +1208,7 @@ final class DocumentGraphView {
             if (marginalia != null) {
                 box.getChildren().add(marginalia);
             }
+            markIfKept(box);
             setGraphic(box);
             setTooltip(tooltip(node, facts));
             boolean queue = host.layer(Layer.REVIEW_QUEUE) && node.line() != null && DocumentSurfaceView.queued(node.line());
@@ -1140,6 +1266,7 @@ final class DocumentGraphView {
                 name.setFont(Font.font("System", node.structural() ? FontWeight.BOLD : FontWeight.NORMAL, inline ? 12 : 13));
                 name.setStyle("-fx-text-fill: " + (inline ? "#6a4c93" : "#1f3a5f") + ";");
                 box.getChildren().add(name);
+                number(node).ifPresent(box.getChildren()::add);
                 if (!markup.text().isBlank()) {
                     box.getChildren().add(preview(markup.text()));
                 } else if (!markup.attributes().isEmpty()) {
@@ -1151,6 +1278,7 @@ final class DocumentGraphView {
             if (marginalia != null) {
                 box.getChildren().add(marginalia);
             }
+            markIfKept(box);
             setGraphic(box);
             setTooltip(tooltip(node, facts));
             StringBuilder style = new StringBuilder();
