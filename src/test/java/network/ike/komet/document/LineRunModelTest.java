@@ -95,6 +95,36 @@ class LineRunModelTest {
     }
 
     @Test
+    void aColouredLineDrawsEachTokenInItsColourAndEveryPieceKeepsItsLine() {
+        StyleAttributeMap mono = StyleAttributeMap.builder().setFontFamily("Menlo").setFontSize(12).build();
+        String text = "public class A { }";
+        LineRunModel model = new LineRunModel.Spec(List.of(new LineRunModel.Paragraph(
+                List.of(new LineRunModel.Line(line(7, text), text)), "", mono, List.of(), List.of(),
+                List.of(new LineRunModel.Colour(0, 6, Color.BLACK, null, true, false),
+                        new LineRunModel.Colour(13, 14, Color.web("#445588"), Color.web("#fff3a3"), false, true)))))
+                .build(LineRunModel.Decoration.NONE);
+
+        RichParagraph p = model.getParagraph(0);
+        assertEquals(text, model.getPlainText(0));
+        assertEquals(4, p.getSegmentCount(), "public, the plain text to A, A, and the plain rest");
+        assertEquals(List.of("public", " class ", "A", " { }"),
+                java.util.stream.IntStream.range(0, 4).mapToObj(i -> p.getSegment(i).getText()).toList());
+        StyleAttributeMap keyword = p.getSegment(0).getStyleAttributeMap(null);
+        assertEquals(Color.BLACK, keyword.getTextColor());
+        assertTrue(keyword.isBold());
+        assertEquals("Menlo", keyword.getFontFamily(), "a token keeps the line's face");
+        StyleAttributeMap type = p.getSegment(2).getStyleAttributeMap(null);
+        assertEquals(Color.web("#445588"), type.getTextColor());
+        assertTrue(type.isItalic());
+        assertFalse(p.getSegment(1).getStyleAttributeMap(null).contains(StyleAttributeMap.TEXT_COLOR), "between tokens, the line's own colour");
+        for (int i = 0; i < 4; i++) {
+            assertEquals(7L, p.getSegment(i).getStyleAttributeMap(null).get(LineRunModel.LINE).nid(), "every piece carries the line");
+        }
+        assertEquals(7L, model.runAt(TextPos.ofLeading(0, 14)).orElseThrow().nid());
+        assertEquals(List.of(new LineRun(0, 0, 18, line(7, text))), model.runs(), "one run for the line, however many pieces");
+    }
+
+    @Test
     void anEmptyParagraphStillHasARunToSelect() {
         LineRunModel model = new LineRunModel.Spec(List.of(
                 new LineRunModel.Paragraph(List.of(new LineRunModel.Line(line(9, ""), "")), "", PROSE))).build(LineRunModel.Decoration.NONE);

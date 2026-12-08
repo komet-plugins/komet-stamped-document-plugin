@@ -115,6 +115,19 @@ public final class LineRunModel extends StyledTextModelViewOnlyBase {
     public record Line(StoredLine line, String text) { }
 
     /**
+     * A stretch of text drawn as its kind of token is: the colour, weight and slant a source
+     * line's tokenizer gives it, and the colour it stands on.
+     *
+     * @param from       the first character, by offset in the paragraph's drawn text
+     * @param to         the character after the last
+     * @param text       the text's colour, or {@code null} for the base style's
+     * @param background the colour the text stands on, or {@code null} for none
+     * @param bold       whether the text is bold
+     * @param italic     whether the text is italic
+     */
+    public record Colour(int from, int to, Color text, Color background, boolean bold, boolean italic) { }
+
+    /**
      * One paragraph to build: its lines, the separator between them and the base style.
      *
      * @param lines     the lines in order
@@ -122,12 +135,21 @@ public final class LineRunModel extends StyledTextModelViewOnlyBase {
      * @param style     the base style of every run
      * @param runs      the inline spans drawn over the base style, by offset in the paragraph's drawn text, ascending
      * @param inlines   the nodes drawn in the text, each in place of the one character at its offset, ascending
+     * @param colours   the tokens of a Source view's line, drawn as their kinds are, by offset in the paragraph's drawn
+     *                  text, ascending, none overlapping; drawn only in a paragraph with no inline spans or nodes
      */
-    public record Paragraph(List<Line> lines, String separator, StyleAttributeMap style, List<InlineText.Run> runs, List<Inline> inlines) {
+    public record Paragraph(List<Line> lines, String separator, StyleAttributeMap style, List<InlineText.Run> runs, List<Inline> inlines,
+                            List<Colour> colours) {
 
         public Paragraph {
             runs = List.copyOf(runs);
             inlines = List.copyOf(inlines);
+            colours = List.copyOf(colours);
+        }
+
+        /** A paragraph of text, its inline spans and the nodes drawn in it. */
+        public Paragraph(List<Line> lines, String separator, StyleAttributeMap style, List<InlineText.Run> runs, List<Inline> inlines) {
+            this(lines, separator, style, runs, inlines, List.of());
         }
 
         /** A paragraph of one style. */
@@ -682,8 +704,10 @@ public final class LineRunModel extends StyledTextModelViewOnlyBase {
                             builder.addSegment(drawn.substring(from - start, piece.to() - start), pieceStyle);
                         }
                     }
-                } else if (p.runs().isEmpty()) {
+                } else if (p.runs().isEmpty() && p.colours().isEmpty()) {
                     builder.addSegment(drawn, lineStyle);
+                } else if (p.runs().isEmpty()) {
+                    coloured(builder, p.colours(), drawn, start, lineStyle);
                 } else {
                     for (StyledPiece piece : p.pieces(start, start + drawn.length())) {
                         builder.addSegment(drawn.substring(piece.from() - start, piece.to() - start),
@@ -739,6 +763,50 @@ public final class LineRunModel extends StyledTextModelViewOnlyBase {
             paragraphs.add(RichParagraph.builder().build());
             plain.add("");
             runsByParagraph.add(List.of());
+        }
+    }
+
+    /**
+     * Draws one line's text in the colours of its tokens: the text between them in the line's own
+     * style, each token in that style with its colour, weight and slant, on its background where
+     * it has one. Every piece keeps the line's style, so each carries the line's run.
+     *
+     * @param builder   the paragraph being built
+     * @param colours   the paragraph's tokens, by offset in its drawn text
+     * @param drawn     the line's drawn text
+     * @param start     where the line's text begins in the paragraph's
+     * @param lineStyle the line's style
+     */
+    private static void coloured(RichParagraph.Builder builder, List<Colour> colours, String drawn, int start, StyleAttributeMap lineStyle) {
+        int end = start + drawn.length();
+        int at = start;
+        for (Colour colour : colours) {
+            int from = Math.max(colour.from(), at);
+            int to = Math.min(colour.to(), end);
+            if (to <= from) {
+                continue;
+            }
+            if (from > at) {
+                builder.addSegment(drawn.substring(at - start, from - start), lineStyle);
+            }
+            StyleAttributeMap.Builder style = StyleAttributeMap.builder().merge(lineStyle);
+            if (colour.text() != null) {
+                style.setTextColor(colour.text());
+            }
+            if (colour.bold()) {
+                style.setBold(true);
+            }
+            if (colour.italic()) {
+                style.setItalic(true);
+            }
+            builder.addSegment(drawn.substring(from - start, to - start), style.build());
+            if (colour.background() != null) {
+                builder.addHighlight(from, to - from, colour.background());
+            }
+            at = to;
+        }
+        if (at < end) {
+            builder.addSegment(drawn.substring(at - start), lineStyle);
         }
     }
 

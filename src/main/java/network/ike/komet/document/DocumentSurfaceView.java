@@ -1497,11 +1497,13 @@ public final class DocumentSurfaceView {
      * member changes, each member's lines numbered as its file is, with the path above a
      * child's ledger and again where the host's resumes. Each area says how tall it will stand,
      * its lines times the font's line, so the stack is its full height before any area is built
-     * and a long scroll lands where it was aimed.
+     * and a long scroll lands where it was aimed. Its lines are coloured as AsciiDoc, read in that
+     * same order, so an included file reads in the place of its include line.
      */
     private void buildSource(DocumentAssembly shown) {
         sources.clear();
         List<StoredLine> lines = shown.lines();
+        List<List<LineRunModel.Colour>> colours = SourceColours.of(lines.stream().map(StoredLine::text).toList());
         int chunkIndex = 0;
         int at = 0;
         DocumentAssembly.Member previous = null;
@@ -1517,8 +1519,10 @@ public final class DocumentSurfaceView {
                 numbers[i] = shown.indexInMember(at + i) + 1;
             }
             List<LineRunModel.Paragraph> paragraphs = new ArrayList<>();
-            for (StoredLine line : chunk) {
-                paragraphs.add(new LineRunModel.Paragraph(List.of(new LineRunModel.Line(line, line.text())), "", Styles.SCREEN.mono()));
+            for (int i = 0; i < chunk.size(); i++) {
+                StoredLine line = chunk.get(i);
+                paragraphs.add(new LineRunModel.Paragraph(List.of(new LineRunModel.Line(line, line.text())), "", Styles.SCREEN.mono(),
+                        List.of(), List.of(), colours.get(at + i)));
             }
             Area source = new Area(member, null, chunk, new LineRunModel.Spec(paragraphs), false, "Source", false, true);
             source.numbers = numbers;

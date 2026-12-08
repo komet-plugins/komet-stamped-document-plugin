@@ -72,6 +72,9 @@
         <komet-bom.version>3.0.12-SNAPSHOT</komet-bom.version>
         <!-- stamp-adoc-core (ike-issues#468); komet-desktop stages the same version into plugins/. -->
         <stamp-adoc-core.version>1.4.0-SNAPSHOT</stamp-adoc-core.version>
+        <!-- source-coloring-core (IKE-Network/ike-issues#1442): the tokenizers the doc build colours
+             listings with, which colour the Source view; komet-desktop stages the same version into plugins/. -->
+        <source-coloring-core.version>151-SNAPSHOT</source-coloring-core.version>
         <!-- The IKE starter set: its generated bindings, and the data the integration tests load. -->
         <ike-starter-set.version>1-SNAPSHOT</ike-starter-set.version>
         <!-- komet-bom does not manage the gRPC plugin; the property lets a release retarget it. -->
@@ -170,6 +173,14 @@
             <groupId>design.knowledge.stamp</groupId>
             <artifactId>stamp-adoc-core</artifactId>
             <version>${stamp-adoc-core.version}</version>
+        </dependency>
+        <!-- The tokenizers of IKE documents (ike-docs source-coloring-core, module network.ike.docs.coloring;
+             IKE-Network/ike-issues#1442): the Source view colours its lines as AsciiDoc, each listing in
+             its own language, as the doc build colours listings. Plain Java; komet-desktop stages its jar. -->
+        <dependency>
+            <groupId>network.ike.docs</groupId>
+            <artifactId>source-coloring-core</artifactId>
+            <version>${source-coloring-core.version}</version>
         </dependency>
         <!-- The IKE starter set's generated bindings: the document and annotation terminology the
              plugin writes, by the set's own identities. Staged into plugins/ by komet-desktop. -->

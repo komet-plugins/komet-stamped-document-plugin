@@ -195,6 +195,46 @@ class SourceLedgerIT {
                 "ledgers built later stand where the rest do: " + further);
     }
 
+    @Test
+    void theLedgerColoursItsLinesAsAsciiDoc() throws Exception {
+        Path dir = Files.createDirectories(root.resolve("colours"));
+        DocumentAssembly assembly = book(dir);
+        DocumentSurface surface = onFx(() -> new DocumentSurface(new BlockFactory(Calculators.View.Default(), 13)));
+        onFx(() -> {
+            Stage stage = new Stage();
+            stage.setScene(new Scene(surface, 700, 600));
+            stage.show();
+            DocumentSurfaceView v = new DocumentSurfaceView(host(), surface);
+            v.show(assembly);
+            v.setView(DocumentSurfaceView.View.SOURCE);
+            return v;
+        });
+        settle(surface);
+
+        // the first piece of each line that opens with what is looked for, in the ledgers built
+        java.util.Map<String, jfx.incubator.scene.control.richtext.model.StyleAttributeMap> first = onFx(() -> {
+            java.util.Map<String, jfx.incubator.scene.control.richtext.model.StyleAttributeMap> found = new java.util.LinkedHashMap<>();
+            for (RichTextArea area : builtLedgers(surface)) {
+                for (int i = 0; i < area.getParagraphCount(); i++) {
+                    String text = area.getPlainText(i);
+                    for (String opening : List.of("== Part", "include::", "Paragraph ", ":topic-id:")) {
+                        if (text.startsWith(opening) && !found.containsKey(opening)) {
+                            found.put(opening, area.getModel().getParagraph(i).getSegment(0).getStyleAttributeMap(null));
+                        }
+                    }
+                }
+            }
+            return found;
+        });
+        assertEquals(4, first.size(), "every kind of line is in a built ledger: " + first.keySet());
+        assertEquals(javafx.scene.paint.Color.web("#000080"), first.get("== Part").getTextColor(), "a section title is navy");
+        assertTrue(first.get("== Part").isBold(), "and bold");
+        assertEquals(javafx.scene.paint.Color.web("#557799"), first.get("include::").getTextColor(), "an include is a directive");
+        assertEquals(javafx.scene.paint.Color.web("#880088"), first.get(":topic-id:").getTextColor(), "an attribute's name");
+        assertEquals(null, first.get("Paragraph ").getTextColor(), "prose keeps the ledger's own colour");
+        assertTrue(first.values().stream().allMatch(style -> style.get(LineRunModel.LINE) != null), "and every piece keeps its line");
+    }
+
     /** A book of {@link #TOPICS} included topics, committed and materialized, as the assembly the card would show. */
     private DocumentAssembly book(Path dir) throws Exception {
         git(dir, "init", "-q", "-b", "main");
