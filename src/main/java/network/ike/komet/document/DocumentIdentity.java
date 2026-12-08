@@ -20,7 +20,8 @@ import design.knowledge.stamp.adoc.identity.GitIdentityAdapter;
 import design.knowledge.stamp.adoc.identity.Uuid5;
 import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.common.id.PublicIds;
-import dev.ikm.tinkar.entity.boundary.DataKind;
+import dev.ikm.tinkar.entity.boundary.Residence;
+import dev.ikm.tinkar.entity.boundary.Reach;
 import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
 import dev.ikm.tinkar.terms.ConceptFacade;
 import dev.ikm.tinkar.terms.EntityProxy;
@@ -590,10 +591,10 @@ final class DocumentIdentity {
         PublicId before = rootOf(pathKey);
         PublicId replaces = null;
         if (VertexReader.isVertexDocument(before)) {
-            DataKind kind = EntityBoundaries.kindOf(DocumentScopes.rootNid(before));
-            if (kind != DataKind.FILE || DocumentEditor.pending(before).isPresent()) {
+            Residence residence = EntityBoundaries.residenceOf(DocumentScopes.rootNid(before));
+            if (!residence.savedInFile() || DocumentEditor.pending(before).isPresent()) {
                 LOG.info("{}/{} names the document ID {}, and it keeps the identity of its folder and path while it is {}", component, path,
-                        declared.get(), kind == DataKind.SHARED ? "shared" : kind != DataKind.FILE ? "not saved in a file" : "being edited");
+                        declared.get(), residence.reach() == Reach.SHARED ? "shared" : !residence.savedInFile() ? "not saved in a file" : "being edited");
                 return new Keyed(pathKey, null, Optional.empty(), null);
             }
             replaces = before;
@@ -623,7 +624,7 @@ final class DocumentIdentity {
         }
         PublicId own = rootOf(VertexMaterializer.keptHereKey(declared.get()));
         if (own.equals(anchor) || DocumentEditor.pending(anchor).isPresent()
-                || EntityBoundaries.kindOf(DocumentScopes.rootNid(anchor)) != DataKind.FILE) {
+                || !EntityBoundaries.savedInFile(DocumentScopes.rootNid(anchor))) {
             return anchor;
         }
         Path file = root.resolve(path);

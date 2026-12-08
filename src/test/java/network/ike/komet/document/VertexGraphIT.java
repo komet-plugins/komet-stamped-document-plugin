@@ -21,7 +21,7 @@ import dev.ikm.tinkar.coordinate.Calculators;
 import dev.ikm.tinkar.coordinate.view.calculator.ViewCalculator;
 import dev.ikm.tinkar.entity.EntityHandle;
 import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
-import dev.ikm.tinkar.entity.boundary.ModuleKinds;
+import dev.ikm.tinkar.entity.boundary.ModuleResidence;
 import dev.ikm.tinkar.entity.load.LoadEntitiesFromProtobufFile;
 import dev.ikm.tinkar.terms.ConceptFacade;
 import network.ike.foundation.ike.bindings.IkeConcept;
@@ -71,7 +71,7 @@ class VertexGraphIT {
     @AfterAll
     void teardownDatabase() {
         System.clearProperty(VertexMaterializer.MODEL_PROPERTY);
-        ModuleKinds.clear();
+        ModuleResidence.clear();
         EntityBoundaries.clear();
         PrimitiveData.stop();
     }

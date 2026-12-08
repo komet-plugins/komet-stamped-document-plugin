@@ -33,7 +33,6 @@ import dev.ikm.tinkar.entity.EntityService;
 import dev.ikm.tinkar.entity.SemanticEntity;
 import dev.ikm.tinkar.entity.SemanticEntityVersion;
 import dev.ikm.tinkar.entity.StampEntity;
-import dev.ikm.tinkar.entity.boundary.DataKind;
 import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
 import dev.ikm.tinkar.entity.scope.ScopeOperations;
 import dev.ikm.tinkar.coordinate.Calculators;
@@ -184,7 +183,7 @@ final class OldNarrations {
         if (!(EntityHandle.get(target).orNull() instanceof StampEntity<?>)) {
             return Optional.empty();
         }
-        if (EntityBoundaries.stampKind(target).kind() != DataKind.FILE) {
+        if (!EntityBoundaries.stampResidence(target).savedInFile()) {
             return Optional.empty();
         }
         String text = first.fieldValues().isEmpty() ? "" : String.valueOf(first.fieldValues().get(0));

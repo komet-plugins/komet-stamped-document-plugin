@@ -21,7 +21,7 @@ import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.common.id.PublicIds;
 import dev.ikm.tinkar.common.service.PrimitiveData;
 import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
-import dev.ikm.tinkar.entity.boundary.ModuleKinds;
+import dev.ikm.tinkar.entity.boundary.ModuleResidence;
 import dev.ikm.tinkar.entity.load.LoadEntitiesFromProtobufFile;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -67,7 +67,7 @@ class ConversationFileIT {
 
     @AfterAll
     void teardownDatabase() {
-        ModuleKinds.clear();
+        ModuleResidence.clear();
         EntityBoundaries.clear();
         PrimitiveData.stop();
     }

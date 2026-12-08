@@ -26,4 +26,4 @@ Everything written while it is open, of every kind, is gone when Komet quits.
 
 A document opened from git into a memory-only store is still saved in its file, so nothing is lost when Komet quits: open the file again next time and the document is rebuilt from the repository.
 Local data that is not saved in a file, such as a conversation journal, has no other record, so in a memory-only store it is lost.
-See xref:kinds-of-data.adoc[Kinds of data].
+See xref:kinds-of-data.adoc[Reach of data].

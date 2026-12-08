@@ -268,8 +268,7 @@ public final class VertexMaterializer {
                 }
             }
             if (patternWritten && keyed.declared().isPresent() && DocumentEditor.pending(root.publicId()).isEmpty()
-                    && dev.ikm.tinkar.entity.boundary.EntityBoundaries.kindOf(DocumentScopes.rootNid(root.publicId()))
-                    == dev.ikm.tinkar.entity.boundary.DataKind.FILE) {
+                    && dev.ikm.tinkar.entity.boundary.EntityBoundaries.savedInFile(DocumentScopes.rootNid(root.publicId()))) {
                 // Known by its document ID, and its history as git walks it now shares no commit with the copy the
                 // knowledge base holds: a rename git does not follow starts the history again. Read it afresh,
                 // rather than write its lines beside the copy's.

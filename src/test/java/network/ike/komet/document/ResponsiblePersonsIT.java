@@ -28,9 +28,9 @@ import dev.ikm.tinkar.entity.EntityHandle;
 import dev.ikm.tinkar.entity.EntityService;
 import dev.ikm.tinkar.entity.SemanticEntity;
 import dev.ikm.tinkar.entity.SemanticEntityVersion;
-import dev.ikm.tinkar.entity.boundary.DataKind;
+import dev.ikm.tinkar.entity.boundary.Residence;
 import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
-import dev.ikm.tinkar.entity.boundary.ModuleKinds;
+import dev.ikm.tinkar.entity.boundary.ModuleResidence;
 import dev.ikm.tinkar.entity.load.LoadEntitiesFromProtobufFile;
 import dev.ikm.tinkar.entity.transaction.StampedWriter;
 import dev.ikm.tinkar.terms.EntityFacade;
@@ -83,7 +83,7 @@ class ResponsiblePersonsIT {
     @AfterAll
     void teardownDatabase() {
         System.clearProperty(VertexMaterializer.MODEL_PROPERTY);
-        ModuleKinds.clear();
+        ModuleResidence.clear();
         EntityBoundaries.clear();
         PrimitiveData.stop();
     }
@@ -198,7 +198,7 @@ class ResponsiblePersonsIT {
                 KernelConcept.REGULAR_NAME_DESCRIPTION_TYPE.nid(), "Alan Turing"), descriptions(nid));
         assertEquals("Alan Turing", StampNames.name(Calculators.View.Default(), nid));
         assertEquals(Optional.of("Alan Turing"), StampNames.recordedName(nid), "whatever the view selects");
-        assertEquals(DataKind.KNOWLEDGE, EntityBoundaries.kindOf(nid));
+        assertEquals(Residence.UBIQUITOUS, EntityBoundaries.residenceOf(nid));
     }
 
     @Test
@@ -226,7 +226,7 @@ class ResponsiblePersonsIT {
         assertEquals(KernelConcept.USER.nid(), version.stamp().authorNid());
         assertEquals(KometConcept.DEVELOPMENT_MODULE.nid(), version.stamp().moduleNid());
         assertEquals(KernelConcept.DEVELOPMENT_PATH.nid(), version.stamp().pathNid());
-        assertEquals(DataKind.KNOWLEDGE, EntityBoundaries.kindOf(record.nid()), "kept and synchronized with the author's concept");
+        assertEquals(Residence.UBIQUITOUS, EntityBoundaries.residenceOf(record.nid()), "kept and synchronized with the author's concept");
         assertFalse(GitStampVocabulary.entityAbsent(GitStampTerms.concept(person)), "the person's concept is in the store");
     }
 

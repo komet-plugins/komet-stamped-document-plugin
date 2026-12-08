@@ -28,7 +28,7 @@ The run goes on without it.
 
 When a document is read in, Komet gives it a module of its own, named for its folder and path.
 That module is a kind of _File module_, so the document is local data saved in a file: the file and its git history contain all of it, and the knowledge base keeps a copy only while Komet is open.
-xref:kinds-of-data.adoc[Kinds of data] explains what that means and how it differs from knowledge and shared data.
+xref:kinds-of-data.adoc[Reach of data] explains what that means and how it differs from shared and ubiquitous data.
 
 == Open it again later
 
@@ -47,4 +47,4 @@ The xref:stamped-document.adoc[card overview] describes each control.
 == If something goes wrong
 
 _Cannot read the file at HEAD_:: The file has not been committed yet. Commit it, then open it again.
-_The document classifies as knowledge_:: The store was made before the File module existed. Load the current starter set into the store, then materialize the file again.
+_The document reads as ubiquitous_:: The store was made before the File module existed. Load the current starter set into the store, then materialize the file again.

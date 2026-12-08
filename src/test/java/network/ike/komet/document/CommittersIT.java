@@ -28,7 +28,7 @@ import dev.ikm.tinkar.coordinate.Calculators;
 import dev.ikm.tinkar.coordinate.view.calculator.ViewCalculator;
 import dev.ikm.tinkar.entity.StampEntity;
 import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
-import dev.ikm.tinkar.entity.boundary.ModuleKinds;
+import dev.ikm.tinkar.entity.boundary.ModuleResidence;
 import dev.ikm.tinkar.entity.load.LoadEntitiesFromProtobufFile;
 import javafx.application.Platform;
 import javafx.scene.Node;
@@ -95,7 +95,7 @@ class CommittersIT {
     @AfterAll
     void teardown() {
         System.clearProperty(VertexMaterializer.MODEL_PROPERTY);
-        ModuleKinds.clear();
+        ModuleResidence.clear();
         EntityBoundaries.clear();
         HeadlessFx.hideWindows();                                  // no window may lay itself out against a stopped store
         PrimitiveData.stop();

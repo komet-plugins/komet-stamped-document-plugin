@@ -137,7 +137,7 @@ public final class DocumentTrash {
             KometPreferences registry = registry();
             for (String id : registry.childrenNames()) {
                 // an entry whose document is gone, erased some other way, lists nothing
-                read(registry.node(id), id).filter(entry -> SharedDocuments.kind(entry.anchor()) != dev.ikm.tinkar.entity.boundary.DataKind.KNOWLEDGE)
+                read(registry.node(id), id).filter(entry -> SharedDocuments.residence(entry.anchor()).reach() != dev.ikm.tinkar.entity.boundary.Reach.UBIQUITOUS)
                         .ifPresent(entries::add);
             }
         } catch (BackingStoreException | RuntimeException e) {
@@ -183,7 +183,7 @@ public final class DocumentTrash {
         for (PublicId anchor : anchors) {
             String name = read(anchor).map(Entry::name).orElseGet(() -> DocumentScopes.name(anchor));
             try {
-                if (SharedDocuments.kind(anchor) != dev.ikm.tinkar.entity.boundary.DataKind.KNOWLEDGE) {
+                if (SharedDocuments.residence(anchor).reach() != dev.ikm.tinkar.entity.boundary.Reach.UBIQUITOUS) {
                     SharedDocuments.delete(List.of(anchor), "the Trash");
                 }
                 unregister(anchor);

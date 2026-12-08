@@ -20,9 +20,9 @@ import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.common.service.PrimitiveData;
 import dev.ikm.tinkar.coordinate.Coordinates;
 import dev.ikm.tinkar.coordinate.edit.EditCoordinateRecord;
-import dev.ikm.tinkar.entity.boundary.DataKind;
+import dev.ikm.tinkar.entity.boundary.Residence;
 import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
-import dev.ikm.tinkar.entity.boundary.ModuleKinds;
+import dev.ikm.tinkar.entity.boundary.ModuleResidence;
 import dev.ikm.tinkar.entity.load.LoadEntitiesFromProtobufFile;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -97,7 +97,7 @@ class DocumentFilesIT {
 
     @AfterAll
     void teardownDatabase() {
-        ModuleKinds.clear();
+        ModuleResidence.clear();
         EntityBoundaries.clear();
         PrimitiveData.stop();
     }
@@ -326,7 +326,7 @@ class DocumentFilesIT {
         String head = gitOut(dir, "rev-parse", "HEAD");
         long stamp = GitDocumentMaterializer.commitStamp(anchor, head).orElseThrow().nid();
         PublicId narration = oldNarration(stamp, "Adds three paragraphs.");
-        assertEquals(dev.ikm.tinkar.entity.boundary.DataKind.KNOWLEDGE, EntityBoundaries.kindOf(PrimitiveData.nid(narration)),
+        assertEquals(dev.ikm.tinkar.entity.boundary.Residence.UBIQUITOUS, EntityBoundaries.residenceOf(PrimitiveData.nid(narration)),
                 "written as knowledge, as before the eighth");
 
         OldNarrations.Moved moved = OldNarrations.move();
@@ -375,7 +375,7 @@ class DocumentFilesIT {
         assertEquals(java.util.Set.of(edit.getAuthorNidForChanges()),
                 stored.lines().stream().map(l -> l.introduced().authorNid()).collect(java.util.stream.Collectors.toSet()),
                 "and the person Komet opens as");
-        assertEquals(dev.ikm.tinkar.entity.boundary.DataKind.FILE, EntityBoundaries.kindOf(PrimitiveData.nid(anchor)));
+        assertEquals(dev.ikm.tinkar.entity.boundary.Residence.SAVED_IN_FILE, EntityBoundaries.residenceOf(PrimitiveData.nid(anchor)));
         assertEquals(0, VertexMaterializer.materializeVersion(folder, Path.of("note.adoc"), person).commits(), "the same text is not read again");
 
         DocumentFiles.remember(anchor, folder, "note.adoc", Files.readAllLines(file));
@@ -454,10 +454,10 @@ class DocumentFilesIT {
         // its parent was stated, so its STAMP and concept went to the knowledge change set, which is synced and
         // is loaded when the knowledge base next opens: the module came back after its document was dropped.
         Path dir = repository("own-module", "note.adoc");
-        java.util.Map<Long, DataKind> putAs = new java.util.LinkedHashMap<>();
+        java.util.Map<Long, Residence> putAs = new java.util.LinkedHashMap<>();
         dev.ikm.tinkar.common.util.broadcast.Subscriber<Long> watching = nid ->
                 dev.ikm.tinkar.entity.EntityHandle.get(nid).entity().ifPresent(entity -> entity.versions().forEach(version ->
-                        putAs.putIfAbsent(nid, ModuleKinds.resolve(EntityBoundaries.moduleOf(version.stampNid())).kind())));
+                        putAs.putIfAbsent(nid, ModuleResidence.resolve(EntityBoundaries.moduleOf(version.stampNid())).residence())));
         dev.ikm.tinkar.entity.Entity.provider().addSubscriberWithWeakReference(watching);
         PublicId anchor;
         try {
@@ -470,7 +470,7 @@ class DocumentFilesIT {
                 .flatMap(entity -> entity.versions().stream()).anyMatch(v -> EntityBoundaries.moduleOf(v.stampNid()) == module)).toList();
         assertTrue(own.contains(module), "the module's own concept is among what was put");
         for (long nid : own) {
-            assertEquals(DataKind.FILE, putAs.get(nid), () -> "file data as it was put: "
+            assertEquals(Residence.SAVED_IN_FILE, putAs.get(nid), () -> "file data as it was put: "
                     + dev.ikm.tinkar.entity.EntityHandle.get(nid).expectEntity().publicId().idString());
         }
     }

@@ -24,7 +24,7 @@ import dev.ikm.tinkar.common.id.PublicIds;
 import dev.ikm.tinkar.entity.transaction.StampedWriter;
 import dev.ikm.tinkar.terms.EntityFacade;
 import dev.ikm.tinkar.terms.ConceptFacade;
-import dev.ikm.tinkar.entity.boundary.ModuleKinds;
+import dev.ikm.tinkar.entity.boundary.ModuleResidence;
 import dev.ikm.tinkar.terms.EntityProxy;
 import dev.ikm.tinkar.terms.EntityProxy.Concept;
 import dev.ikm.tinkar.terms.KernelConcept;
@@ -83,7 +83,7 @@ public final class GitStampVocabulary {
      * its stated parent are file data of the document's, so they are counted, removed and exported
      * with it, and knowledge gains nothing for a document anyone opens (IKE-Network/ike-issues#1313,
      * design {@code design-2026-11-22-knowledge-shared-local}). Its parent is known from the first
-     * record on, so none of it reaches the knowledge change sets ({@link ModuleKinds#writeModule}).
+     * record on, so none of it reaches the knowledge base's own change sets ({@link ModuleResidence#writeModule}).
      *
      * @param module the module concept, named by {@link DocumentModules#component}
      */
@@ -106,7 +106,7 @@ public final class GitStampVocabulary {
     }
 
     private static void seedOwnModule(ConceptFacade module, ConceptFacade parent) {
-        ModuleKinds.writeModule(module, parent, () -> {
+        ModuleResidence.writeModule(module, parent, () -> {
             try (StampedWriter writer = StampedWriter.open("git-stamp-vocabulary-module", State.ACTIVE, System.currentTimeMillis(),
                     KernelConcept.USER, module, KernelConcept.DEVELOPMENT_PATH)) {
                 writer.concept(module.publicId());
@@ -174,12 +174,12 @@ public final class GitStampVocabulary {
             if (parent != null && entityAbsent(dev.ikm.tinkar.terms.EntityProxy.Semantic.make(statedAxiomsId(concept)))) {
                 // A module seeded before its store held File module (Ephemeral module until 2026-11-22), as in every store
                 // materialized before 2026-10-21: state its parent now, so what is written under
-                // it classifies as ephemeral and its documents are scopes (IKE-Network/ike-issues#1313).
+                // it reads as local data saved in a file and its documents are scopes (IKE-Network/ike-issues#1313).
                 try (StampedWriter writer = seedWriter()) {
                     stateParent(writer, concept, parent);
                     writer.commit();
                 }
-                ModuleKinds.clear();
+                ModuleResidence.clear();
                 dev.ikm.tinkar.entity.boundary.EntityBoundaries.clear();
                 LOG.info("Stated git STAMP concept '{}' a kind of '{}'", concept.description(), parent.description());
             }

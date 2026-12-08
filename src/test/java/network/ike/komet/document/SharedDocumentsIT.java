@@ -23,9 +23,9 @@ import dev.ikm.tinkar.coordinate.Coordinates;
 import dev.ikm.tinkar.coordinate.edit.EditCoordinateRecord;
 import dev.ikm.tinkar.entity.EntityHandle;
 import dev.ikm.tinkar.entity.EntityService;
-import dev.ikm.tinkar.entity.boundary.DataKind;
+import dev.ikm.tinkar.entity.boundary.Residence;
 import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
-import dev.ikm.tinkar.entity.boundary.ModuleKinds;
+import dev.ikm.tinkar.entity.boundary.ModuleResidence;
 import dev.ikm.tinkar.entity.load.LoadEntitiesFromProtobufFile;
 import dev.ikm.tinkar.entity.scope.SharedFolder;
 import org.junit.jupiter.api.AfterAll;
@@ -72,7 +72,7 @@ class SharedDocumentsIT {
 
     @AfterAll
     void teardownDatabase() {
-        ModuleKinds.clear();
+        ModuleResidence.clear();
         EntityBoundaries.clear();
         PrimitiveData.stop();
     }
@@ -98,7 +98,7 @@ class SharedDocumentsIT {
         assertTrue(SharedDocuments.shared(host) && SharedDocuments.shared(part));
         assertFalse(SharedDocuments.shared(other), "only what it includes");
         for (GitDocumentMaterializer.StoredLine line : GitDocumentMaterializer.load(part).orElseThrow().lines()) {
-            assertEquals(DataKind.SHARED, EntityBoundaries.kindOf(line.nid()), line.text());
+            assertEquals(Residence.SHARED, EntityBoundaries.residenceOf(line.nid()), line.text());
         }
         assertFalse(SharedDocuments.readOnly(host), "its file is here");
         SharedDocuments.Refused held = assertThrows(SharedDocuments.Refused.class,
@@ -125,7 +125,7 @@ class SharedDocumentsIT {
         commit(dir, "Add a paragraph, outside Komet");
         assertEquals(1, SharedDocuments.bringUpToDate(), "before a sync sends");
         assertEquals(Files.readAllLines(file), lines(anchor));
-        assertEquals(DataKind.SHARED, EntityBoundaries.kindOf(line(anchor, "Second.")), "what the commit added is shared");
+        assertEquals(Residence.SHARED, EntityBoundaries.residenceOf(line(anchor, "Second.")), "what the commit added is shared");
         assertEquals(0, SharedDocuments.bringUpToDate(), "nothing new");
 
         DocumentScopes.dropCopies();
@@ -142,7 +142,7 @@ class SharedDocumentsIT {
         DocumentEditor.cancel(anchor);
 
         SharedDocuments.Done local = SharedDocuments.makeLocal(List.of(anchor), edit, "Ada Lovelace", folder);
-        assertEquals(DataKind.FILE, SharedDocuments.kind(anchor), local.report());
+        assertEquals(Residence.SAVED_IN_FILE, SharedDocuments.residence(anchor), local.report());
         SharedFolder.Removal marker = SharedFolder.removals(folder).getFirst();
         assertEquals(SharedFolder.Act.MADE_LOCAL, marker.act());
         assertTrue(marker.words().startsWith("follows/note.adoc was made local by Ada Lovelace on "), marker.words());
@@ -172,7 +172,7 @@ class SharedDocumentsIT {
         assertTrue(DocumentEditor.pending(anchor).isEmpty(), "nothing was written");
 
         PublicId comment = SharedDocuments.comment(anchor, List.of(line(anchor, "A line.")), "What does it mean?", edit);
-        assertEquals(DataKind.SHARED, EntityBoundaries.kindOf(EntityHandle.get(comment).expectEntity().nid()), "it goes where the document goes");
+        assertEquals(Residence.SHARED, EntityBoundaries.residenceOf(EntityHandle.get(comment).expectEntity().nid()), "it goes where the document goes");
         GitDocumentMaterializer.StoredAnnotation said = GitDocumentMaterializer.load(anchor).orElseThrow().lines().stream()
                 .filter(l -> l.text().equals("A line.")).findFirst().orElseThrow().annotations().getFirst();
         assertEquals(AnnotationKind.COMMENT, said.kind());
@@ -181,12 +181,12 @@ class SharedDocumentsIT {
         assertEquals(1, SharedDocuments.commentsInNoFile(List.of(anchor)), "counted for who makes it local");
 
         SharedDocuments.makeLocal(List.of(anchor), edit, "Ada", folder);
-        assertEquals(DataKind.LOCAL, SharedDocuments.kind(anchor), "kept here, with no file");
+        assertEquals(Residence.LOCAL, SharedDocuments.residence(anchor), "kept here, with no file");
         assertTrue(SharedDocuments.keptHereOnly(anchor) && SharedDocuments.noFileHere(anchor));
         assertFalse(SharedDocuments.readOnly(anchor), "kept only here, it is edited here");
         SharedDocuments.Done deleted = SharedDocuments.delete(List.of(anchor), "Ada", folder);
         assertTrue(deleted.report().endsWith("is deleted."), deleted.report());
-        assertEquals(DataKind.KNOWLEDGE, SharedDocuments.kind(anchor), "it is gone");
+        assertEquals(Residence.UBIQUITOUS, SharedDocuments.residence(anchor), "it is gone");
         assertEquals(1, SharedFolder.removals(folder).size(), "a document kept only here leaves no marker of its own");
     }
 
@@ -226,8 +226,8 @@ class SharedDocumentsIT {
                 .filter(l -> l.text().equals("A changed line.")).findFirst().orElseThrow();
         assertEquals(edit.getAuthorNidForChanges(), changed.latest().authorNid(), "the version is the person's");
         assertTrue(changed.latest().time() >= before && changed.latest().time() != Long.MAX_VALUE, "at the time of the save");
-        assertEquals(DataKind.LOCAL, EntityBoundaries.kindOf(changed.nid()), "it stays where the document is");
-        assertEquals(DataKind.LOCAL, EntityBoundaries.kindOf(EntityService.get().nidForPublicId(changed.latest().publicId())),
+        assertEquals(Residence.LOCAL, EntityBoundaries.residenceOf(changed.nid()), "it stays where the document is");
+        assertEquals(Residence.LOCAL, EntityBoundaries.residenceOf(EntityService.get().nidForPublicId(changed.latest().publicId())),
                 "under the document's own module");
         assertTrue(GitDocumentMaterializer.load(anchor).orElseThrow().lines().stream().noneMatch(l -> l.text().equals("A line.")));
         List<dev.ikm.tinkar.entity.StampEntity<?>> versions = DocumentEditor.versions(anchor);
@@ -259,11 +259,11 @@ class SharedDocumentsIT {
         assertThrows(SharedDocuments.Refused.class, () -> SharedDocuments.delete(List.of(anchor), "Ada", folder), "not shared yet");
         SharedDocuments.share(List.of(anchor), edit, folder);
         SharedDocuments.delete(List.of(anchor), "Ada", folder);
-        assertEquals(DataKind.KNOWLEDGE, SharedDocuments.kind(anchor), "it is gone");
+        assertEquals(Residence.UBIQUITOUS, SharedDocuments.residence(anchor), "it is gone");
         assertEquals(SharedFolder.Act.DELETED, SharedFolder.removals(folder).getFirst().act());
         assertTrue(Files.exists(file), "its file stays");
         PublicId again = GitDocumentMaterializer.materialize(dir, file).anchor();
-        assertEquals(DataKind.FILE, SharedDocuments.kind(again), "opening the file reads it in as a local document");
+        assertEquals(Residence.SAVED_IN_FILE, SharedDocuments.residence(again), "opening the file reads it in as a local document");
     }
 
     @Test
@@ -300,7 +300,7 @@ class SharedDocumentsIT {
                 dev.ikm.tinkar.coordinate.Calculators.View.Default(), edit);
         assertEquals(dev.ikm.komet.terms.KometConcept.ACTION_REFUSED, memoryOnly.outcome());
         assertTrue(memoryOnly.message().contains("in memory only"), memoryOnly.message());
-        assertEquals(DataKind.FILE, SharedDocuments.kind(anchor), "nothing was changed");
+        assertEquals(Residence.SAVED_IN_FILE, SharedDocuments.residence(anchor), "nothing was changed");
         SharedDocuments.share(List.of(anchor), edit, root.resolve("shared-actions"));
         assertEquals(List.of("storageMakeLocal", "storageDelete"), offers(anchor));
         IllegalArgumentException again = assertThrows(IllegalArgumentException.class,

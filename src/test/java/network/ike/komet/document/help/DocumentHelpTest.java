@@ -92,10 +92,10 @@ class DocumentHelpTest {
     }
 
     @Test
-    void theKindsOfDataTopicNamesEachKind() {
-        String kinds = AsciiDocMarkdown.markdown(book.source("kinds-of-data").orElseThrow());
-        for (String kind : List.of("## Knowledge", "## Shared", "## Local")) {
-            assertTrue(kinds.contains(kind), kind);
+    void theReachOfDataTopicNamesEachReach() {
+        String reaches = AsciiDocMarkdown.markdown(book.source("kinds-of-data").orElseThrow());
+        for (String reach : List.of("## Ubiquitous", "## Shared", "## Local")) {
+            assertTrue(reaches.contains(reach), reach);
         }
     }
 

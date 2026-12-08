@@ -21,9 +21,9 @@ import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.common.service.PrimitiveData;
 import dev.ikm.tinkar.coordinate.Coordinates;
 import dev.ikm.tinkar.coordinate.edit.EditCoordinateRecord;
-import dev.ikm.tinkar.entity.boundary.DataKind;
+import dev.ikm.tinkar.entity.boundary.Residence;
 import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
-import dev.ikm.tinkar.entity.boundary.ModuleKinds;
+import dev.ikm.tinkar.entity.boundary.ModuleResidence;
 import dev.ikm.tinkar.entity.load.LoadEntitiesFromProtobufFile;
 import dev.ikm.tinkar.terms.EntityProxy;
 import javafx.application.Platform;
@@ -91,7 +91,7 @@ class DocumentIdentityIT {
 
     @AfterAll
     void teardownDatabase() {
-        ModuleKinds.clear();
+        ModuleResidence.clear();
         EntityBoundaries.clear();
         PrimitiveData.stop();
     }
@@ -108,7 +108,7 @@ class DocumentIdentityIT {
         assertEquals(anchor, GitDocumentMaterializer.documentAnchor(dir, "drafts/case.adoc"), "the file gives the same anchor");
         long module = storedLine(anchor, "A finding.").latest().moduleNid();
         assertEquals(identity, PrimitiveData.publicId(module).asUuidArray()[0], "its own module's public id is the identity");
-        assertEquals(DataKind.FILE, SharedDocuments.kind(anchor));
+        assertEquals(Residence.SAVED_IN_FILE, SharedDocuments.residence(anchor));
 
         // renamed and moved in git: the same document, at its new path, its lines keeping their identities
         long finding = storedLine(anchor, "A finding.").nid();
@@ -177,7 +177,7 @@ class DocumentIdentityIT {
         assertFalse(VertexReader.isVertexDocument(before), "the copy read under the folder and path is gone");
         assertEquals(after, DocumentIdentity.replacedBy(before).orElseThrow(), "a card that showed it follows it");
         assertEquals(List.of("= Note", ":toc: left", ":document-id: " + heading.identity(), "", "A line to keep."), texts(after));
-        assertEquals(DataKind.FILE, SharedDocuments.kind(after));
+        assertEquals(Residence.SAVED_IN_FILE, SharedDocuments.residence(after));
         assertEquals(after, GitDocumentMaterializer.documentAnchor(dir, "note.adoc"));
         SharedDocuments.Refused again = assertThrows(SharedDocuments.Refused.class, () -> DocumentIdentity.withNewIdentity(after));
         assertTrue(again.getMessage().contains("has a document ID already"), again.getMessage());
@@ -249,7 +249,7 @@ class DocumentIdentityIT {
         // opened, it is the same document, saved in the file now, with its annotations read from the commits
         PublicId opened = GitDocumentMaterializer.materialize(dir, file).anchor();
         assertEquals(anchor, opened, "the same anchor, under the same identity");
-        assertEquals(DataKind.FILE, SharedDocuments.kind(opened));
+        assertEquals(Residence.SAVED_IN_FILE, SharedDocuments.residence(opened));
         assertFalse(SharedDocuments.keptHereOnly(opened));
         GitDocumentMaterializer.StoredLine annotated = storedLine(opened, "A finding to review, as the assistant put it.");
         assertEquals(1, annotated.inForce().size(), "the comment stands: " + annotated.inForce());
@@ -284,7 +284,7 @@ class DocumentIdentityIT {
         PublicId opened = VertexMaterializer.materializeVersion(folder, Path.of("unannotated-case.adoc"),
                 EntityProxy.Concept.make(edit.getAuthorNidForChanges())).anchor();
         assertEquals(unannotated, opened);
-        assertEquals(DataKind.FILE, SharedDocuments.kind(opened));
+        assertEquals(Residence.SAVED_IN_FILE, SharedDocuments.residence(opened));
         assertThrows(SharedDocuments.Refused.class, () -> MoveToFile.move(anchor, folder.resolve("unannotated-case.adoc"), true,
                 Optional.of(AUTHORS), edit.getAuthorNidForChanges()), "never over a file that is there");
 

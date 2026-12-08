@@ -33,9 +33,9 @@ import dev.ikm.tinkar.coordinate.Coordinates;
 import dev.ikm.tinkar.coordinate.edit.EditCoordinateRecord;
 import dev.ikm.tinkar.coordinate.view.calculator.ViewCalculator;
 import dev.ikm.tinkar.entity.EntityHandle;
-import dev.ikm.tinkar.entity.boundary.DataKind;
+import dev.ikm.tinkar.entity.boundary.Residence;
 import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
-import dev.ikm.tinkar.entity.boundary.ModuleKinds;
+import dev.ikm.tinkar.entity.boundary.ModuleResidence;
 import dev.ikm.tinkar.entity.load.LoadEntitiesFromProtobufFile;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -96,7 +96,7 @@ class DocumentRemovalIT {
 
     @AfterAll
     void teardownDatabase() {
-        ModuleKinds.clear();
+        ModuleResidence.clear();
         EntityBoundaries.clear();
         PrimitiveData.stop();
     }
@@ -115,12 +115,12 @@ class DocumentRemovalIT {
         PublicId introModule = moduleOf(dir, "regulatory/intro.adoc");
         PublicId otherModule = moduleOf(dir, "other.adoc");
         assertNotEquals(introModule, otherModule, "each document has a module of its own");
-        assertEquals(DataKind.FILE, ModuleKinds.resolve(PrimitiveData.nid(introModule)).kind(), "a kind of File module");
-        assertEquals(DataKind.FILE, EntityBoundaries.kindOf(PrimitiveData.nid(introModule)),
+        assertEquals(Residence.SAVED_IN_FILE, ModuleResidence.resolve(PrimitiveData.nid(introModule)).residence(), "a kind of File module");
+        assertEquals(Residence.SAVED_IN_FILE, EntityBoundaries.residenceOf(PrimitiveData.nid(introModule)),
                 "written under itself, so the module concept is the document's own file data");
         dev.ikm.tinkar.entity.scope.Scope introScope = DocumentScopes.of(intro);
         assertTrue(introScope.members().contains(PrimitiveData.nid(introModule)), "the module is part of the document's scope");
-        assertFalse(introScope.knowledge().contains(PrimitiveData.nid(introModule)),
+        assertFalse(introScope.ubiquitous().contains(PrimitiveData.nid(introModule)),
                 "so an export carries it, and no other knowledge base needs it already");
 
         List<PublicId> under = DocumentScopes.storedUnder(dir, dir.resolve("regulatory"));

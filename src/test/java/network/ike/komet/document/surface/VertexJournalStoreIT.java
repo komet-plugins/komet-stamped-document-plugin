@@ -23,7 +23,7 @@ import dev.ikm.tinkar.entity.PatternEntityVersion;
 import dev.ikm.tinkar.entity.SemanticEntity;
 import dev.ikm.tinkar.entity.SemanticEntityVersion;
 import dev.ikm.tinkar.entity.boundary.CommitBoundary;
-import dev.ikm.tinkar.entity.boundary.DataKind;
+import dev.ikm.tinkar.entity.boundary.Residence;
 import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
 import dev.ikm.tinkar.entity.graph.EntityVertex;
 import network.ike.foundation.ike.bindings.IkeConcept;
@@ -92,7 +92,7 @@ class VertexJournalStoreIT extends JournalStoreIT {
         // The journal's own pattern: local data, named for the conversation.
         PatternEntityVersion pattern = (PatternEntityVersion) EntityHandle.get(patternNid).expectPattern().versions().getFirst();
         assertEquals(IkeConcept.DOCUMENT_VERTEX.nid(), pattern.semanticMeaningNid());
-        assertEquals(DataKind.LOCAL, EntityBoundaries.birthKind(patternNid), "a journal is local data");
+        assertEquals(Residence.LOCAL, EntityBoundaries.birthResidence(patternNid), "a journal is local data");
         assertEquals("Vertex conversation", StampNames.name(Calculators.View.Default(), patternNid));
         assertEquals(patternNid, rootEntity.referencedComponentNid(), "the root references its pattern");
 

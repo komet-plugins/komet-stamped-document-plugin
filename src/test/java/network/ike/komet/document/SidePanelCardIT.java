@@ -23,7 +23,7 @@ import dev.ikm.komet.preferences.KometPreferencesImpl;
 import dev.ikm.tinkar.common.service.PrimitiveData;
 import dev.ikm.tinkar.coordinate.Coordinates;
 import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
-import dev.ikm.tinkar.entity.boundary.ModuleKinds;
+import dev.ikm.tinkar.entity.boundary.ModuleResidence;
 import dev.ikm.tinkar.entity.load.LoadEntitiesFromProtobufFile;
 import javafx.application.Platform;
 import javafx.scene.Node;
@@ -125,7 +125,7 @@ class SidePanelCardIT {
             // a node never flushed has no folder to delete
         }
         System.clearProperty(VertexMaterializer.MODEL_PROPERTY);
-        ModuleKinds.clear();
+        ModuleResidence.clear();
         EntityBoundaries.clear();
         HeadlessFx.hideWindows();                                  // no window may lay itself out against a stopped store
         PrimitiveData.stop();

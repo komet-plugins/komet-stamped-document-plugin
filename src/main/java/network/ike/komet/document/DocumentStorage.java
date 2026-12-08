@@ -26,7 +26,7 @@ import dev.ikm.tinkar.coordinate.Calculators;
 import dev.ikm.tinkar.entity.EntityHandle;
 import dev.ikm.tinkar.entity.EntityService;
 import dev.ikm.tinkar.entity.PatternEntity;
-import dev.ikm.tinkar.entity.boundary.DataKind;
+import dev.ikm.tinkar.entity.boundary.Residence;
 import dev.ikm.tinkar.entity.scope.ScopeOperations;
 import dev.ikm.tinkar.terms.ConceptFacade;
 import dev.ikm.tinkar.terms.EntityFacade;
@@ -66,7 +66,7 @@ public final class DocumentStorage implements KlStorageProvider {
     }
 
     private KlStoredGroup group(PublicId anchor, String path, boolean superseded) {
-        DataKind kind = SharedDocuments.kind(anchor);
+        Residence residence = SharedDocuments.residence(anchor);
         Optional<Path> folder = DocumentFiles.rootOf(anchor);
         String home = System.getProperty("user.home");
         boolean keptHere = !superseded && SharedDocuments.keptHereOnly(anchor);
@@ -79,17 +79,16 @@ public final class DocumentStorage implements KlStorageProvider {
             from += " · an older copy";
         }
         // A document is listed in the Documents tray by its file, and shared or kept ones in the card's chooser.
-        boolean shown = !superseded && !trashed && (folder.isPresent() || kind != DataKind.FILE);
+        boolean shown = !superseded && !trashed && (folder.isPresent() || !residence.savedInFile());
         List<KlStorageOffer> offers = new ArrayList<>();
-        switch (kind) {
-            case FILE -> {
-                if (!superseded && folder.isPresent()) {
-                    offers.add(sharing(anchor, DocumentSharing.Gesture.SHARE, "storageShare"));
-                }
-                offers.add(new KlStorageOffer("storageRemove", "Remove", "Remove this document from the knowledge base. Its file stays where it is, and"
-                        + " opening it reads the document back in",
-                        (node, edit, done) -> DocumentRemoval.perform(node, List.of(anchor), Calculators.View.Default(), edit, _ -> done.run())));
+        if (residence.savedInFile()) {
+            if (!superseded && folder.isPresent()) {
+                offers.add(sharing(anchor, DocumentSharing.Gesture.SHARE, "storageShare"));
             }
+            offers.add(new KlStorageOffer("storageRemove", "Remove", "Remove this document from the knowledge base. Its file stays where it is, and"
+                    + " opening it reads the document back in",
+                    (node, edit, done) -> DocumentRemoval.perform(node, List.of(anchor), Calculators.View.Default(), edit, _ -> done.run())));
+        } else switch (residence.reach()) {
             case SHARED -> {
                 offers.add(sharing(anchor, DocumentSharing.Gesture.MAKE_LOCAL, "storageMakeLocal"));
                 offers.add(sharing(anchor, DocumentSharing.Gesture.DELETE, "storageDelete"));
@@ -110,10 +109,10 @@ public final class DocumentStorage implements KlStorageProvider {
                 offers.add(keptHere ? trashing(List.of(anchor), "storageMoveToTrash", DocumentSharing.MOVE_TO_TRASH)
                         : sharing(anchor, DocumentSharing.Gesture.DELETE, "storageDelete"));
             }
-            case KNOWLEDGE -> { }
+            case UBIQUITOUS -> { }
         }
         // a document kept only here is named by its title, its path being only where a move to a file would start
-        return new KlStoredGroup(this, PrimitiveData.publicId(DocumentScopes.rootNid(anchor)), kind,
+        return new KlStoredGroup(this, PrimitiveData.publicId(DocumentScopes.rootNid(anchor)), residence,
                 keptHere ? KeptHereDocuments.title(anchor) : path, from, shown, offers);
     }
 
@@ -154,7 +153,7 @@ public final class DocumentStorage implements KlStorageProvider {
             throw new IllegalArgumentException(action.description() + " is not an action on documents");
         }
         for (PublicId anchor : anchors) {
-            if (SharedDocuments.kind(anchor) != DataKind.FILE) {
+            if (!SharedDocuments.residence(anchor).savedInFile()) {
                 throw new IllegalArgumentException(DocumentScopes.name(anchor) + " is not a document saved in a file");
             }
         }

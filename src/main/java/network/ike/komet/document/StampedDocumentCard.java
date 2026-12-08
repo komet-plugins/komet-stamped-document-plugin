@@ -4709,7 +4709,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                 continue;
             }
             try {
-                if (card.shown != null && SharedDocuments.kind(card.shown.anchor()) == dev.ikm.tinkar.entity.boundary.DataKind.KNOWLEDGE) {
+                if (card.shown != null && SharedDocuments.residence(card.shown.anchor()).reach() == dev.ikm.tinkar.entity.boundary.Reach.UBIQUITOUS) {
                     card.forget(java.util.Set.of(card.shown.anchor()));
                 } else {
                     card.refresh();

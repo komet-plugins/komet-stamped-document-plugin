@@ -24,9 +24,9 @@ import dev.ikm.tinkar.entity.PatternEntityVersion;
 import dev.ikm.tinkar.entity.SemanticEntity;
 import dev.ikm.tinkar.entity.SemanticEntityVersion;
 import dev.ikm.tinkar.entity.boundary.CommitBoundary;
-import dev.ikm.tinkar.entity.boundary.DataKind;
+import dev.ikm.tinkar.entity.boundary.Residence;
 import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
-import dev.ikm.tinkar.entity.boundary.ModuleKinds;
+import dev.ikm.tinkar.entity.boundary.ModuleResidence;
 import dev.ikm.tinkar.entity.graph.EntityVertex;
 import dev.ikm.tinkar.entity.load.LoadEntitiesFromProtobufFile;
 import dev.ikm.tinkar.terms.ConceptFacade;
@@ -78,7 +78,7 @@ class VertexMaterializerIT {
     void teardownDatabase() {
         System.clearProperty(VertexMaterializer.MODEL_PROPERTY);
         System.clearProperty(CommitBoundary.MODE_PROPERTY);
-        ModuleKinds.clear();
+        ModuleResidence.clear();
         EntityBoundaries.clear();
         PrimitiveData.stop();
     }
@@ -113,7 +113,7 @@ class VertexMaterializerIT {
         SemanticEntity<?> rootEntity = EntityHandle.get(result.anchor()).expectSemantic();
         PatternEntityVersion pattern = (PatternEntityVersion) EntityHandle.get(rootEntity.patternNid()).expectPattern().versions().getFirst();
         assertEquals(IkeConcept.DOCUMENT_VERTEX.nid(), pattern.semanticMeaningNid(), "the document's pattern means Document vertex");
-        assertEquals(DataKind.FILE, EntityBoundaries.birthKind(rootEntity.patternNid()), "a document in git is file data");
+        assertEquals(Residence.SAVED_IN_FILE, EntityBoundaries.birthResidence(rootEntity.patternNid()), "a document in git is file data");
         assertEquals(rootEntity.patternNid(), rootEntity.referencedComponentNid(), "the root references the document's pattern");
 
         // The root: its meaning, title, topic id and members.
@@ -172,13 +172,13 @@ class VertexMaterializerIT {
             writer.fullyQualifiedName(module.publicId(), "old-clone");
             writer.commit();
         }
-        ModuleKinds.clear();
-        assertEquals(DataKind.KNOWLEDGE, ModuleKinds.resolve(module.nid()).kind(), "as seeded before the terms existed");
+        ModuleResidence.clear();
+        assertEquals(Residence.UBIQUITOUS, ModuleResidence.resolve(module.nid()).residence(), "as seeded before the terms existed");
 
         GitStampTerms.GitStamp stamp = new GitStampTerms.GitStamp(module, State.ACTIVE, System.currentTimeMillis(),
                 dev.ikm.tinkar.terms.KernelConcept.USER, module, dev.ikm.tinkar.terms.KernelConcept.DEVELOPMENT_PATH);
         GitStampVocabulary.seedIfAbsent(stamp);
-        assertEquals(DataKind.FILE, ModuleKinds.resolve(module.nid()).kind(), "stated a kind of File module");
+        assertEquals(Residence.SAVED_IN_FILE, ModuleResidence.resolve(module.nid()).residence(), "stated a kind of File module");
         long axioms = EntityService.get().semanticsForComponentOfPattern(module.nid(),
                 dev.ikm.tinkar.terms.KernelPattern.EL_PLUS_PLUS_STATED_AXIOMS_PATTERN.nid()).count();
         GitStampVocabulary.seedIfAbsent(stamp);

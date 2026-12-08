@@ -112,7 +112,7 @@ public final class DocumentSharing {
         /** @return whether the gesture is offered for a document */
         boolean offered(PublicId anchor) {
             return switch (this) {
-                case SHARE -> SharedDocuments.kind(anchor) == dev.ikm.tinkar.entity.boundary.DataKind.FILE;
+                case SHARE -> SharedDocuments.residence(anchor).savedInFile();
                 case MAKE_LOCAL -> SharedDocuments.shared(anchor);
                 case DELETE -> SharedDocuments.shared(anchor);
             };

@@ -333,10 +333,10 @@ public final class DocumentFiles {
 
     /** Whether a document's record is a file: one saved in a file, or a shared one whose file is on this computer. */
     static boolean hasRecordInFile(PublicId anchor) {
-        dev.ikm.tinkar.entity.boundary.DataKind kind = dev.ikm.tinkar.entity.boundary.EntityBoundaries.kindOf(
+        dev.ikm.tinkar.entity.boundary.Residence residence = dev.ikm.tinkar.entity.boundary.EntityBoundaries.residenceOf(
                 dev.ikm.tinkar.entity.EntityService.get().nidForPublicId(anchor));
-        return kind == dev.ikm.tinkar.entity.boundary.DataKind.FILE
-                || kind == dev.ikm.tinkar.entity.boundary.DataKind.SHARED && rootOf(anchor).isPresent();
+        return residence.savedInFile()
+                || residence.reach() == dev.ikm.tinkar.entity.boundary.Reach.SHARED && rootOf(anchor).isPresent();
     }
 
     private static KometPreferences known(PublicId anchor) {

@@ -23,7 +23,7 @@ import design.knowledge.stamp.adoc.model.LineRange;
 import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.common.service.PrimitiveData;
 import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
-import dev.ikm.tinkar.entity.boundary.ModuleKinds;
+import dev.ikm.tinkar.entity.boundary.ModuleResidence;
 import dev.ikm.tinkar.entity.load.LoadEntitiesFromProtobufFile;
 import network.ike.foundation.ike.bindings.IkeConcept;
 import network.ike.komet.document.SegmentNarrative;
@@ -78,7 +78,7 @@ class NotClinicalAnnotationIT {
     @AfterAll
     void teardownDatabase() {
         System.clearProperty(VertexMaterializer.MODEL_PROPERTY);
-        ModuleKinds.clear();
+        ModuleResidence.clear();
         EntityBoundaries.clear();
         PrimitiveData.stop();
     }

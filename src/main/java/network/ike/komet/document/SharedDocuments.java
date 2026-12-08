@@ -31,10 +31,11 @@ import dev.ikm.tinkar.entity.EntityService;
 import dev.ikm.tinkar.entity.EntityVersion;
 import dev.ikm.tinkar.entity.SemanticEntity;
 import dev.ikm.tinkar.entity.SemanticEntityVersion;
-import dev.ikm.tinkar.entity.boundary.DataKind;
 import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
+import dev.ikm.tinkar.entity.boundary.Residence;
+import dev.ikm.tinkar.entity.boundary.Reach;
 import dev.ikm.tinkar.entity.boundary.References;
-import dev.ikm.tinkar.entity.scope.KindMove;
+import dev.ikm.tinkar.entity.scope.ReachMove;
 import dev.ikm.tinkar.entity.scope.Scope;
 import dev.ikm.tinkar.entity.scope.ScopeOperations;
 import dev.ikm.tinkar.entity.scope.SharedFolder;
@@ -99,7 +100,7 @@ public final class SharedDocuments {
      * @return whether it is shared
      */
     public static boolean shared(PublicId anchor) {
-        return kind(anchor) == DataKind.SHARED;
+        return residence(anchor).reach() == Reach.SHARED;
     }
 
     /**
@@ -107,14 +108,14 @@ public final class SharedDocuments {
      * @return whether it is kept in this knowledge base alone, as a shared document made local is where its file is not
      */
     public static boolean keptHereOnly(PublicId anchor) {
-        return kind(anchor) == DataKind.LOCAL && VertexReader.isVertexDocument(anchor)
+        return residence(anchor).equals(Residence.LOCAL) && VertexReader.isVertexDocument(anchor)
                 && GitDocumentMaterializer.recordedPath(anchor).isPresent();
     }
 
-    /** The kind of data a document is; knowledge when the knowledge base does not hold it. */
-    static DataKind kind(PublicId anchor) {
+    /** Where a document's data is: shared, local, or local saved in a file; ubiquitous when the knowledge base does not hold it. */
+    static Residence residence(PublicId anchor) {
         return PrimitiveData.get().hasPublicId(anchor) && EntityHandle.get(anchor).entity().isPresent()
-                ? EntityBoundaries.kindOf(EntityService.get().nidForPublicId(anchor)) : DataKind.KNOWLEDGE;
+                ? EntityBoundaries.residenceOf(EntityService.get().nidForPublicId(anchor)) : Residence.UBIQUITOUS;
     }
 
     /**
@@ -175,7 +176,7 @@ public final class SharedDocuments {
             for (long member : scope.members().toArray()) {
                 EntityHandle.get(member).entity().ifPresent(entity -> entity.versions().forEach(version ->
                         References.of((EntityVersion) version, (where, target) -> {
-                            if (target != 0 && !scope.contains(target) && EntityBoundaries.kindOf(target) == DataKind.FILE) {
+                            if (target != 0 && !scope.contains(target) && EntityBoundaries.savedInFile(target)) {
                                 PublicId other = byModule.get(moduleOf(target));
                                 if (other != null && !all.contains(other)) {
                                     queue.add(other);
@@ -209,7 +210,7 @@ public final class SharedDocuments {
         java.util.function.Function<String, Optional<GitDocumentMaterializer.StoredDocument>> store = wanted -> {
             for (Path tree : trees) {
                 PublicId under = GitDocumentMaterializer.documentAnchor(tree, wanted);
-                if (!PublicId.equals(under, anchor) && kind(under) != DataKind.KNOWLEDGE) {
+                if (!PublicId.equals(under, anchor) && residence(under).reach() != Reach.UBIQUITOUS) {
                     return GitDocumentMaterializer.load(under);
                 }
             }
@@ -285,7 +286,7 @@ public final class SharedDocuments {
         requireNoneSavedHereOnly(all);
         for (PublicId anchor : all) {
             requireSettled(anchor);
-            if (EntityBoundaries.kindOf(EntityService.get().nidForPublicId(anchor)) != DataKind.FILE) {
+            if (!EntityBoundaries.savedInFile(EntityService.get().nidForPublicId(anchor))) {
                 throw new Refused(DocumentScopes.name(anchor) + " is not saved in a file.");
             }
             if (VertexMaterializer.textRevision(GitDocumentExporter.export(anchor, false).map(GitDocumentExporter.Exported::commit).orElse(""))) {
@@ -398,8 +399,8 @@ public final class SharedDocuments {
 
     private static void move(Scope scope, ConceptFacade parent, EditCoordinate edit) {
         try {
-            KindMove.move(scope, parent, EntityProxy.Concept.make(edit.getAuthorNidForChanges()));
-        } catch (KindMove.Refused refused) {
+            ReachMove.move(scope, parent, EntityProxy.Concept.make(edit.getAuthorNidForChanges()));
+        } catch (ReachMove.Refused refused) {
             throw new Refused(refused.getMessage());
         }
     }

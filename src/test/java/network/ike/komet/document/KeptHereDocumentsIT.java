@@ -25,9 +25,9 @@ import dev.ikm.tinkar.coordinate.Coordinates;
 import dev.ikm.tinkar.coordinate.edit.EditCoordinateRecord;
 import dev.ikm.tinkar.entity.EntityService;
 import dev.ikm.tinkar.entity.StampEntity;
-import dev.ikm.tinkar.entity.boundary.DataKind;
+import dev.ikm.tinkar.entity.boundary.Residence;
 import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
-import dev.ikm.tinkar.entity.boundary.ModuleKinds;
+import dev.ikm.tinkar.entity.boundary.ModuleResidence;
 import dev.ikm.tinkar.entity.load.LoadEntitiesFromProtobufFile;
 import dev.ikm.komet.actions.KometActionResult;
 import dev.ikm.komet.kview.storage.ExportToFile;
@@ -92,7 +92,7 @@ class KeptHereDocumentsIT {
 
     @AfterAll
     void teardownDatabase() {
-        ModuleKinds.clear();
+        ModuleResidence.clear();
         EntityBoundaries.clear();
         PrimitiveData.stop();
     }
@@ -106,7 +106,7 @@ class KeptHereDocumentsIT {
         assertEquals("Case for the teaching conference is saved only in this knowledge base, not in a separate file.", made.report());
         assertEquals(List.of("= Case for the teaching conference"), texts(anchor), "nothing in it yet but its title");
         assertTrue(SharedDocuments.keptHereOnly(anchor));
-        assertEquals(DataKind.LOCAL, SharedDocuments.kind(anchor));
+        assertEquals(Residence.LOCAL, SharedDocuments.residence(anchor));
         assertFalse(SharedDocuments.readOnly(anchor), "edited here");
         assertTrue(DocumentFiles.rootOf(anchor).isEmpty(), "no file anywhere");
         assertEquals("case-for-the-teaching-conference.adoc", GitDocumentMaterializer.recordedPath(anchor).orElseThrow());
@@ -117,8 +117,8 @@ class KeptHereDocumentsIT {
         assertEquals(edit.getAuthorNidForChanges(), title.latest().authorNid(), "the person's");
         assertTrue(title.latest().time() >= before);
         long module = title.latest().moduleNid();
-        assertEquals(DataKind.LOCAL, ModuleKinds.resolve(module).kind(), "its own module, a kind of Local module");
-        assertEquals(DataKind.LOCAL, EntityBoundaries.kindOf(module), "written under itself, so it goes with the document");
+        assertEquals(Residence.LOCAL, ModuleResidence.resolve(module).residence(), "its own module, a kind of Local module");
+        assertEquals(Residence.LOCAL, EntityBoundaries.residenceOf(module), "written under itself, so it goes with the document");
         assertEquals("Case for the teaching conference", PrimitiveData.text(module), "named by the title");
         UUID identity = PrimitiveData.publicId(module).asUuidArray()[0];
         assertEquals(PublicIds.of(Uuid5.of(GitIdentityAdapter.NAMESPACE, "vertex:document:" + identity + ":document")), anchor,
@@ -144,7 +144,7 @@ class KeptHereDocumentsIT {
         assertEquals(2, versions.size(), "made, then saved");
 
         SharedDocuments.delete(List.of(anchor, again.anchor()), "Ada");
-        assertEquals(DataKind.KNOWLEDGE, SharedDocuments.kind(anchor), "gone");
+        assertEquals(Residence.UBIQUITOUS, SharedDocuments.residence(anchor), "gone");
     }
 
     @Test
@@ -164,7 +164,7 @@ class KeptHereDocumentsIT {
         assertNotEquals(source, copy);
         assertEquals("Note", made.title());
         assertTrue(SharedDocuments.keptHereOnly(copy));
-        assertEquals(DataKind.FILE, SharedDocuments.kind(source), "the document of the file stays as it is");
+        assertEquals(Residence.SAVED_IN_FILE, SharedDocuments.residence(source), "the document of the file stays as it is");
         assertEquals(original.stream().map(GitDocumentMaterializer.StoredLine::text).toList(), texts(copy));
         assertEquals("note.adoc", GitDocumentMaterializer.recordedPath(copy).orElseThrow(), "the file's name, where a move starts");
         List<GitDocumentMaterializer.StoredLine> copied = GitDocumentMaterializer.load(copy).orElseThrow().lines();
@@ -173,7 +173,7 @@ class KeptHereDocumentsIT {
             assertNotEquals(original.get(i).nid(), copied.get(i).nid(), "new identities");
             assertEquals(original.get(i).latest().authorNid(), copied.get(i).latest().authorNid(), "the author of " + copied.get(i).text());
             assertEquals(original.get(i).latest().time(), copied.get(i).latest().time(), "the date of " + copied.get(i).text());
-            assertEquals(DataKind.LOCAL, EntityBoundaries.kindOf(copied.get(i).nid()), copied.get(i).text());
+            assertEquals(Residence.LOCAL, EntityBoundaries.residenceOf(copied.get(i).nid()), copied.get(i).text());
             authors.add(copied.get(i).latest().authorNid());
         }
         assertEquals(2, authors.stream().distinct().count(), "Ada's and Grace's");
@@ -210,7 +210,7 @@ class KeptHereDocumentsIT {
         SharedDocuments.Done moved = DocumentTrash.move(List.of(anchor));
         assertEquals("Moved \u201cTrashed case\u201d to the Trash.", moved.report());
         assertTrue(DocumentTrash.contains(anchor));
-        assertEquals(DataKind.LOCAL, SharedDocuments.kind(anchor), "kept in the knowledge base until the Trash is emptied");
+        assertEquals(Residence.LOCAL, SharedDocuments.residence(anchor), "kept in the knowledge base until the Trash is emptied");
         assertTrue(KeptHereDocuments.list().stream().noneMatch(kept -> kept.anchor().equals(anchor)), "the tray leaves it out");
         assertFalse(StampedDocumentCard.chooserDocuments().containsValue(anchor), "so does the card's chooser");
 
@@ -228,7 +228,7 @@ class KeptHereDocumentsIT {
         assertTrue(DocumentTrash.contains(anchor));
         KlTrash.Deleted erased = provider.delete(List.of(trashed(provider, "Trashed case")));
         assertEquals(1, erased.deleted(), erased.problems().toString());
-        assertEquals(DataKind.KNOWLEDGE, SharedDocuments.kind(anchor), "emptying the Trash erases it");
+        assertEquals(Residence.UBIQUITOUS, SharedDocuments.residence(anchor), "emptying the Trash erases it");
         assertFalse(DocumentTrash.contains(anchor));
         assertTrue(provider.items().stream().noneMatch(i -> i.name().equals("Trashed case")));
     }
@@ -269,7 +269,7 @@ class KeptHereDocumentsIT {
         DocumentTrash.move(List.of(anchor));
         DocumentTrash.Emptied emptied = DocumentTrash.delete(List.of(anchor));
         assertEquals(1, emptied.deleted(), emptied.problems().toString());
-        assertEquals(DataKind.KNOWLEDGE, SharedDocuments.kind(anchor), "erased here, as in a colleague's knowledge base before the import");
+        assertEquals(Residence.UBIQUITOUS, SharedDocuments.residence(anchor), "erased here, as in a colleague's knowledge base before the import");
 
         KometActionResult imported = new ImportFromFile().perform(ImportFromFile.input(file, false), Calculators.View.Default(), edit);
         assertTrue(imported.completed(), String.valueOf(imported));
@@ -307,7 +307,7 @@ class KeptHereDocumentsIT {
         GitDocumentMaterializer.StoredLine affirmed = storedLine(anchor, "A finding to review.");
         assertEquals(1, affirmed.affirmers().size(), "an affirmation needs no words");
         assertEquals(edit.getAuthorNidForChanges(), affirmed.affirmers().getFirst().authorNid(), "the person's");
-        assertEquals(DataKind.LOCAL, EntityBoundaries.kindOf(EntityService.get().nidForPublicId(affirmation)),
+        assertEquals(Residence.LOCAL, EntityBoundaries.residenceOf(EntityService.get().nidForPublicId(affirmation)),
                 "written under the document's own module, so it goes where the document goes");
         assertEquals(DocumentEditor.versions(anchor).getFirst().nid(), affirmed.inForce().getFirst().reviewedStamp(), "of the version last saved");
 

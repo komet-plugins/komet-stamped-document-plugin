@@ -20,7 +20,7 @@ import dev.ikm.tinkar.common.service.PrimitiveData;
 import dev.ikm.tinkar.entity.EntityHandle;
 import dev.ikm.tinkar.entity.EntityService;
 import dev.ikm.tinkar.entity.SemanticEntity;
-import dev.ikm.tinkar.entity.boundary.DataKind;
+import dev.ikm.tinkar.entity.boundary.Reach;
 import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
 import dev.ikm.tinkar.entity.scope.Scope;
 import dev.ikm.tinkar.entity.scope.ScopeOperations;
@@ -118,7 +118,7 @@ public final class DocumentScopes {
                         + " the edit, before removing the document.");
             }
             long root = rootNid(anchor);
-            if (EntityBoundaries.kindOf(root) != DataKind.FILE) {
+            if (!EntityBoundaries.savedInFile(root)) {
                 throw new RemovalRefused(SharedDocuments.shared(anchor)
                         ? name(anchor) + " is shared. Delete Shared Document removes it for everyone who syncs this knowledge base, and Make Local"
                                 + " removes it for everyone else."
@@ -261,8 +261,8 @@ public final class DocumentScopes {
      */
     public static ScopeOperations.Deleted dropForRebuild(PublicId anchor) {
         Scope scope = of(anchor);
-        if (scope.kind() != dev.ikm.tinkar.entity.boundary.DataKind.FILE) {
-            throw new IllegalStateException(scope.kind() == dev.ikm.tinkar.entity.boundary.DataKind.SHARED
+        if (!scope.savedInFile()) {
+            throw new IllegalStateException(scope.reach() == Reach.SHARED
                     ? "The document is shared, and it holds what others said of it, which git does not; it follows its file without being rebuilt"
                     : "The document is not saved in a file: git is not its record, so it is not rebuilt from git");
         }
@@ -321,7 +321,7 @@ public final class DocumentScopes {
         List<PublicId> candidates = new ArrayList<>();
         List<PublicId> unsaved = new ArrayList<>();
         for (PublicId anchor : stored) {
-            if (EntityBoundaries.kindOf(rootNid(anchor)) != DataKind.FILE) {
+            if (!EntityBoundaries.savedInFile(rootNid(anchor))) {
                 continue;
             }
             if (DocumentEditor.pending(anchor).isPresent()) {
@@ -401,8 +401,8 @@ public final class DocumentScopes {
      * They are deleted together, as one scope, so the references between them, such as the
      * 2026-10-11 line-identity collision left, are inside it; when something outside them still
      * references one, each is deleted on its own wherever that is safe, and the rest are left. A
-     * document with an edit pending in Komet is left, and so is one that still classifies as
-     * knowledge: its working tree's module is stated a kind of File module when a file of
+     * document with an edit pending in Komet is left, and so is one that still reads as
+     * ubiquitous: its working tree's module is stated a kind of File module when a file of
      * that tree is next materialized.
      *
      * @return what was deleted and what was left
@@ -413,9 +413,9 @@ public final class DocumentScopes {
         for (PublicId anchor : GitDocumentMaterializer.superseded()) {
             if (DocumentEditor.pending(anchor).isPresent()) {
                 skipped.add(anchor.idString() + ": an edit of it is pending in Komet");
-            } else if (dev.ikm.tinkar.entity.boundary.EntityBoundaries.kindOf(EntityService.get().nidForPublicId(anchor))
-                    == dev.ikm.tinkar.entity.boundary.DataKind.KNOWLEDGE) {
-                skipped.add(anchor.idString() + ": it classifies as knowledge until a file of its working tree is materialized again");
+            } else if (dev.ikm.tinkar.entity.boundary.EntityBoundaries.reachOf(EntityService.get().nidForPublicId(anchor))
+                    == Reach.UBIQUITOUS) {
+                skipped.add(anchor.idString() + ": it reads as ubiquitous until a file of its working tree is materialized again");
             } else {
                 candidates.add(anchor);
             }

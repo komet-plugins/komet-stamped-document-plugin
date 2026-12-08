@@ -30,9 +30,9 @@ import dev.ikm.tinkar.entity.EntityHandle;
 import dev.ikm.tinkar.entity.SemanticEntity;
 import dev.ikm.tinkar.entity.SemanticEntityVersion;
 import dev.ikm.tinkar.entity.StampEntity;
-import dev.ikm.tinkar.entity.boundary.DataKind;
+import dev.ikm.tinkar.entity.boundary.Residence;
 import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
-import dev.ikm.tinkar.entity.boundary.ModuleKinds;
+import dev.ikm.tinkar.entity.boundary.ModuleResidence;
 import dev.ikm.tinkar.entity.load.LoadEntitiesFromProtobufFile;
 import dev.ikm.tinkar.entity.scope.Scope;
 import dev.ikm.tinkar.terms.KernelPattern;
@@ -91,7 +91,7 @@ class NarrationIT {
     @AfterAll
     void teardownDatabase() {
         System.clearProperty(VertexMaterializer.MODEL_PROPERTY);
-        ModuleKinds.clear();
+        ModuleResidence.clear();
         EntityBoundaries.clear();
         PrimitiveData.stop();
     }
@@ -125,7 +125,7 @@ class NarrationIT {
         assertEquals(PublicIds.of(NARRATOR), version.stamp().author().publicId(), "by its annotator");
         assertEquals(Instant.parse("2026-11-08T18:00:00Z").toEpochMilli(), version.stamp().time(), "at its time");
         assertEquals(stamp.lastVersion().moduleNid(), version.stamp().moduleNid(), "under the document's module");
-        assertEquals(DataKind.FILE, EntityBoundaries.kindOf(comment.nid()));
+        assertEquals(Residence.SAVED_IN_FILE, EntityBoundaries.residenceOf(comment.nid()));
 
         Scope scope = DocumentScopes.of(anchor);
         assertTrue(scope.members().contains(comment.nid()), "the narration goes with its document");

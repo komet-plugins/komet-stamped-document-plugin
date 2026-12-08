@@ -1,29 +1,28 @@
-= Kinds of data: knowledge, shared and local
+= Reach of data: ubiquitous, shared and local
 
 A knowledge base keeps more than knowledge.
 It also keeps conversations with the assistant, documents, and records of how the knowledge base changed.
-Each has one of three kinds, named by who else gets it: knowledge, shared or local.
-The kind tells you who sees the data and what removing it loses.
-You do not choose the kind each time you write: it follows from the module the data is first written under.
+Each piece of data has one of three reaches, named by who else gets it: ubiquitous, shared or local.
+The reach tells you who sees the data and what removing it loses.
+You do not choose the reach each time you write: it follows from the module the data is written under.
 
-== Knowledge
+== Ubiquitous
 
-A reference book that a whole team keeps up to date is a good picture of knowledge.
+A reference book that a whole team keeps up to date is a good picture of ubiquitous data.
 Everyone uses the same book, and a correction appears in a new edition instead of erasing the old entry.
 
-Knowledge is the content of the knowledge base itself.
-Concepts, their descriptions and definitions, and the patterns that give data its shape are knowledge.
-It is shared with everyone who syncs the knowledge base.
-A change is a new version, so nothing is removed.
-Knowledge that is no longer wanted is retired by making it inactive.
-Knowledge is written under every module that is not a kind of _Shared module_ or _Local module_.
+Ubiquitous data is in every copy of this knowledge base, and in every release of it.
+Concepts, their descriptions and definitions, and the patterns that give data its shape are ubiquitous.
+Because it is in every copy, it cannot be called back, so nothing ubiquitous is removed.
+A change is a new version, and data that is no longer wanted is retired by making it inactive.
+Ubiquitous data is written under every module that is not a kind of _Shared module_ or _Local module_.
 
 == Shared
 
 A team folder on a shared drive is a good picture of shared data.
 Everyone with access gets the folder, and the folder can be taken out as a whole.
 
-Shared data is synced with the knowledge base, but it is kept apart from the knowledge, in change sets of its own.
+Shared data is synced with the knowledge base, but it is kept apart from the ubiquitous data, in change sets of its own.
 A shared document is one, with its lines and what people said of them.
 See xref:stamped-document.adoc[IKE Documents] for sharing one.
 
@@ -53,6 +52,7 @@ If a check fails, nothing is read in and Komet says why.
 If the conversation is here already, Komet asks whether to replace it.
 
 A document opened from a file is local data saved in a file.
+Its module is a kind of _File module_, which is a kind of _Local module_.
 A document opened from git is one: the repository contains its lines, who wrote them, and the annotations signed into its commits.
 The knowledge base keeps a copy while Komet is open, so that Komet can show the document, search it and connect it to concepts.
 When a knowledge base opens, Komet removes these copies, and opening the file reads it in again.
@@ -60,16 +60,16 @@ When Komet quits, it saves every edited document to its file.
 A shared document is no copy: the knowledge base keeps it.
 The copy can also be removed at any time with *More › Remove from Knowledge Base*, or rebuilt with *More › Rebuild from Git*.
 
-== How the kinds stay apart
+== How the reaches stay apart
 
-Data refers only to data that is shared at least as widely.
-Knowledge never refers to shared or local data, and shared data never refers to local data.
+Data refers only to data whose reach is at least as wide as its own.
+Ubiquitous data never refers to shared or local data, and shared data never refers to local data.
 A commit that would break this is refused, so the terminology stays sharable and a document can be removed without breaking anything.
-Local data may refer to shared data and to knowledge, which is how a document names the concepts it is about.
-A document saved in a file and a conversation do not refer to each other's data.
+Local data may refer to shared and ubiquitous data, which is how a document names the concepts it is about.
+Local data saved in a file and other local data, such as a conversation, do not refer to each other, because the copy from the file is gone the next time the knowledge base opens.
 
 Each document, with its lines and the annotations on them, is a _scope_: it is exported, removed or rebuilt as one unit.
-Each kind is also written to its own change-set folder, so documents and conversations never travel with the knowledge change sets.
+Each reach is also written to its own change-set folder, and so is local data saved in a file, so documents and conversations never travel with the change sets of the ubiquitous data.
 
 == Seeing what a knowledge base has stored
 
@@ -82,10 +82,10 @@ Under _Not shown anywhere else_ are those that no other list in Komet shows, suc
 Data about one patient is _instance data_, as against class data, which is about kinds of things such as a disease or a drug.
 Whether data is about one patient is a separate question from who else gets it.
 
-== The kind is not the same as the store
+== The reach is not the same as the store
 
-The kind of data says who else gets it.
+The reach of data says who else gets it.
 The store you open says whether the store itself is kept.
 A document saved in a file is removed from the knowledge base when it next opens, whatever the store, and opening the file reads it in again.
-Any data in a memory-only store, of any kind, is gone when Komet quits.
+Any data in a memory-only store, of any reach, is gone when Komet quits.
 See xref:stores.adoc[Persistent and memory-only stores].
