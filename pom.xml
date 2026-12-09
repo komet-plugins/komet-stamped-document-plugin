@@ -74,7 +74,7 @@
         <stamp-adoc-core.version>1.4.0-SNAPSHOT</stamp-adoc-core.version>
         <!-- source-coloring-core (IKE-Network/ike-issues#1442): the tokenizers the doc build colours
              listings with, which colour the Source view; komet-desktop stages the same version into plugins/. -->
-        <source-coloring-core.version>151</source-coloring-core.version>
+        <source-coloring-core.version>152</source-coloring-core.version>
         <!-- The IKE starter set: its generated bindings, and the data the integration tests load. -->
         <ike-starter-set.version>1-SNAPSHOT</ike-starter-set.version>
         <!-- komet-bom does not manage the gRPC plugin; the property lets a release retarget it. -->
