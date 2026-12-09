@@ -183,6 +183,12 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
     private static final String PREF_GRAPH_SENTENCES = "network.ike.komet.document.graphSentences";
     /** In the Layer menu: sentences as nodes in Elements mode, or flattened into mixed content. */
     private final CheckMenuItem sentencesItem = new CheckMenuItem("Sentences in Elements mode");
+    /** Semantic Line Breaks for the files the document includes as well: offered only for a document that includes others. */
+    private final MenuItem lineBreaksIncludedItem = item("Semantic Line Breaks, Included Files Too", "stampedDocumentLineBreaksIncluded",
+            "Put the prose of this document and of every file it includes in the form of semantic line breaks, as a pending edit",
+            () -> lineBreaks(true));
+    /** Whether Save puts each file it writes in the form of semantic line breaks first; the preference is the knowledge base's. */
+    private final CheckMenuItem lineBreaksOnSaveItem = new CheckMenuItem("Semantic Line Breaks on Save");
     private static final String PREF_LAYER = "network.ike.komet.document.layer.";
     /** What the reader folded in a document, by the document's identity: the view's keys, one per fold. */
     private static final String PREF_FOLDS = "network.ike.komet.document.folds.";
@@ -962,11 +968,23 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         });
         layerMenu.getItems().addAll(new SeparatorMenuItem(), sentencesItem);
         overflow.setId("stampedDocumentOverflow");
+        lineBreaksOnSaveItem.setId("stampedDocumentLineBreaksOnSave");
+        lineBreaksOnSaveItem.setSelected(DocumentLineBreaks.onSave());
+        lineBreaksOnSaveItem.selectedProperty().addListener((obs, was, is) -> {
+            if (is != DocumentLineBreaks.onSave()) {
+                DocumentLineBreaks.setOnSave(is);
+            }
+        });
         Icons.iconOnly(overflow, "mdi2d-dots-horizontal", "Verbs that act on the whole document");
         overflow.getStyleClass().add("stamped-toolbar-control");
         overflow.getItems().addAll(
                 item("Find… (⌘F)", "stampedDocumentFind", "Find text in the document: Return goes to the next match, Shift-Return to the one before", this::showFind),
                 item("Find and Replace… (⌥⌘F)", "stampedDocumentFindReplace", "Find text and put other words in its place, one match at a time or all of them", this::showReplace),
+                new SeparatorMenuItem(),
+                // Semantic line breaks (IKE-Network/ike-issues#1439): one chunk of meaning to a line, as the doc build keeps topics
+                item("Semantic Line Breaks", "stampedDocumentLineBreaks", "Put the prose of this document's own file in the form of semantic line breaks, as a pending edit", () -> lineBreaks(false)),
+                lineBreaksIncludedItem,
+                lineBreaksOnSaveItem,
                 new SeparatorMenuItem(),
                 zoomItem(),
                 new SeparatorMenuItem(),
@@ -999,6 +1017,8 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         // What sharing offers follows what the shown document is.
         overflow.setOnShowing(e -> {
             sharingItems.forEach((gesture, item) -> item.setVisible(shown != null && gesture.offered(shown.anchor())));
+            lineBreaksIncludedItem.setVisible(members.size() > 1);
+            lineBreaksOnSaveItem.setSelected(DocumentLineBreaks.onSave());
             // a document saved only in this knowledge base has no file for these to act on, and is copied from no other
             boolean keptHere = shown != null && SharedDocuments.keptHereOnly(shown.anchor());
             fileItems.forEach(item -> item.setVisible(!keptHere));
@@ -1400,6 +1420,44 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                 + (leftAsIs == 0 ? "." : "; " + leftAsIs + (leftAsIs == 1 ? " left as it stands" : " left as they stand")
                 + ", in a caption, a heading, a table cell or a marked phrase: Edit block changes " + (leftAsIs == 1 ? "it." : "those."))
                 + (replaced == 0 ? "" : " Commit records the edits; Discard… takes them back."));
+    }
+
+    /**
+     * Semantic Line Breaks: puts the prose of the document shown, and with {@code included} the prose of every file
+     * it includes as well, in the form of semantic line breaks (IKE-Network/ike-issues#1439), the form the doc build
+     * keeps its topics in. The changes are the person's pending edit, which Save writes and Discard… takes back.
+     *
+     * @param included whether the files the document includes are put in the form too
+     */
+    private void lineBreaks(boolean included) {
+        if (shown == null) {
+            statusLine.setText("Choose a document first.");
+            return;
+        }
+        if (shownAsOf != Long.MAX_VALUE) {
+            statusLine.setText("The document is shown as of a past time; return to the latest to change its line breaks.");
+            return;
+        }
+        PublicId hostAnchor = shown.anchor();
+        List<PublicId> anchors = included ? members.values().stream().map(l -> l.document().anchor()).toList() : List.of(hostAnchor);
+        EditCoordinateRecord edit = editCoordinate();
+        ViewCalculator view = view();
+        statusLine.setText("Putting the prose in the form of semantic line breaks …");
+        CompletableFuture.supplyAsync(() -> anchors.stream().map(anchor -> DocumentLineBreaks.apply(anchor, view, edit)).toList())
+                .whenComplete((outcomes, failure) -> Platform.runLater(() -> {
+                    if (failure != null) {
+                        Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
+                        statusLine.setText("Semantic line breaks not made: " + cause.getMessage());
+                        LOG.warn("Semantic line breaks of {} failed", hostAnchor, cause);
+                        return;
+                    }
+                    String report = DocumentLineBreaks.report(outcomes);
+                    if (outcomes.stream().anyMatch(o -> o.changed() > 0)) {
+                        open(hostAnchor, report, null);        // the edits are pending: read the document again to show them
+                    } else {
+                        statusLine.setText(report);
+                    }
+                }));
     }
 
     private void hideFind() {
@@ -6989,9 +7047,17 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         }
         pendingBar.setDisable(true);
         dev.ikm.tinkar.terms.ConceptFacade person = dev.ikm.tinkar.terms.EntityProxy.Concept.make(editCoordinate().getAuthorNidForChanges());
+        boolean lineBreaks = DocumentLineBreaks.onSave();
+        EditCoordinateRecord edit = editCoordinate();
+        ViewCalculator view = view();
         CompletableFuture.supplyAsync(() -> {
             List<String> said = new ArrayList<>();
+            List<DocumentLineBreaks.Outcome> formed = new ArrayList<>();
             for (PublicId anchor : pending) {
+                if (lineBreaks) {
+                    // each file Save writes is put in the form first, and no other file (KEC, 2026-12-08)
+                    formed.add(DocumentLineBreaks.apply(anchor, view, edit));
+                }
                 if (SharedDocuments.keptHereOnly(anchor)) {
                     said.add(DocumentFiles.saveHere(anchor).report());     // no file: the save is a version here
                     continue;
@@ -7005,6 +7071,9 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                         && !uncheck(() -> DocumentIdentity.readAgain(anchor, root.get(), path.get(), person)).equals(anchor)) {
                     said.add(DocumentIdentity.KNOWN_BY_IT);
                 }
+            }
+            if (formed.stream().anyMatch(f -> f.changed() > 0 || f.refusal().isPresent())) {
+                said.add(DocumentLineBreaks.savedReport(formed));
             }
             return String.join(" ", said);
         }).whenComplete((report, failure) -> Platform.runLater(() -> {

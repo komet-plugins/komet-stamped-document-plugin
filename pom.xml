@@ -72,6 +72,12 @@
         <komet-bom.version>3.0.12-SNAPSHOT</komet-bom.version>
         <!-- stamp-adoc-core (ike-issues#468); komet-desktop stages the same version into plugins/. -->
         <stamp-adoc-core.version>1.4.0-SNAPSHOT</stamp-adoc-core.version>
+        <!-- semantic-linebreak-core and semantic-linebreak-asciidoctor (IKE-Network/ike-issues#1439): the one
+             engine of semantic line breaks and Asciidoctor as its authority, the same two the doc build's tool
+             runs, behind Semantic Line Breaks and the save preference; komet-desktop stages the same version
+             into plugins/, with ike-docs' two AsciidoctorJ 4 modules. Named here so the engine stamp-adoc-core
+             reaches is this one too. -->
+        <semantic-linebreak.version>153</semantic-linebreak.version>
         <!-- source-coloring-core (IKE-Network/ike-issues#1442): the tokenizers the doc build colours
              listings with, which colour the Source view; komet-desktop stages the same version into plugins/. -->
         <source-coloring-core.version>152</source-coloring-core.version>
@@ -173,6 +179,45 @@
             <groupId>design.knowledge.stamp</groupId>
             <artifactId>stamp-adoc-core</artifactId>
             <version>${stamp-adoc-core.version}</version>
+        </dependency>
+        <!-- Semantic line breaks (ike-docs; IKE-Network/ike-issues#1439): the one engine, and Asciidoctor
+             on the Java implementation of AsciidoctorJ 4 as the authority on what is prose and on the render. -->
+        <dependency>
+            <groupId>network.ike.docs</groupId>
+            <artifactId>semantic-linebreak-core</artifactId>
+            <version>${semantic-linebreak.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>network.ike.docs</groupId>
+            <artifactId>semantic-linebreak-asciidoctor</artifactId>
+            <version>${semantic-linebreak.version}</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.asciidoctor</groupId>
+                    <artifactId>asciidoctorj-api</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.asciidoctor</groupId>
+                    <artifactId>asciidoctorj-java</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <!-- AsciidoctorJ 4 as Komet loads it, in place of upstream's two jars: the same classes with module
+             descriptors (ike-docs asciidoctorj-api-jpms and asciidoctorj-java-jpms). Upstream's are automatic
+             modules, which read every module of the plugin layer and the boot layer below it, and failed the
+             whole plugin layer; komet-desktop stages these two, and the tests here use them too. The interface is
+             needed to compile, since semantic-linebreak-asciidoctor requires it; its service loader finds the
+             implementation at run time. -->
+        <dependency>
+            <groupId>network.ike.docs</groupId>
+            <artifactId>asciidoctorj-api-jpms</artifactId>
+            <version>${semantic-linebreak.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>network.ike.docs</groupId>
+            <artifactId>asciidoctorj-java-jpms</artifactId>
+            <version>${semantic-linebreak.version}</version>
+            <scope>runtime</scope>
         </dependency>
         <!-- The tokenizers of IKE documents (ike-docs source-coloring-core, module network.ike.docs.coloring;
              IKE-Network/ike-issues#1442): the Source view colours its lines as AsciiDoc, each listing in

@@ -45,6 +45,7 @@ module komet.stamped.document {
     requires stamp.adoc.core;
     // The tokenizers the Source view colours a document's lines with, as the doc build colours listings (IKE-Network/ike-issues#1442).
     requires network.ike.docs.coloring;
+    requires network.ike.docs.linebreak.asciidoctor;
     requires network.ike.foundation.ike.bindings;
     requires com.sparrowwallet.toucan;
     requires java.desktop;

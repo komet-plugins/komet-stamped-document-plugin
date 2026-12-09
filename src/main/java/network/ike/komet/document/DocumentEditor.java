@@ -547,7 +547,7 @@ public final class DocumentEditor {
     }
 
     /** The lines a block is edited as: its own, or a structured block's, child blocks included; null when it holds other blocks. */
-    private static List<Long> textLines(GitDocumentMaterializer.StoredDocument document, GitDocumentMaterializer.StoredBlock block, List<Long> manifest) {
+    static List<Long> textLines(GitDocumentMaterializer.StoredDocument document, GitDocumentMaterializer.StoredBlock block, List<Long> manifest) {
         Set<Long> lineNids = Set.copyOf(manifest);
         if (lineNids.containsAll(block.members())) {
             return block.members();
