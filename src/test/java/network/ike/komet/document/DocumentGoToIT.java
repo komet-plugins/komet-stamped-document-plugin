@@ -369,7 +369,7 @@ class DocumentGoToIT {
             return shown.indexOf("=== Terms");
         });
         assertTrue(terms > 0, "the document shows the file it includes");
-        double before = sceneY(card, "Terms");
+        double before = still(card, "Terms");
 
         DocumentLanding byFile = onFx(() -> card.goTo(DocumentReference.parse("xref:appendix.adoc#terms[the terms by their file]"))).get(30, TimeUnit.SECONDS);
         settle();
@@ -400,6 +400,46 @@ class DocumentGoToIT {
             });
             return at[0];
         });
+    }
+
+    /**
+     * Where the first drawn text that ends with the words given stands once its window has stopped laying it out.
+     *
+     * <p>A document newly shown gives each block its height in the window's first layout pass; until then every
+     * block stands a little taller, and what is far down the document stands lower than it will. A place read
+     * before that pass is no measure of where the document begins (Reactor Test 429, 2026-12-10: the heading stood
+     * 160 points lower than it came to stand). So the place is read after a layout pass of the window, until
+     * three passes in a row leave it where it was.
+     */
+    private static double still(StampedDocumentCard card, String words) throws Exception {
+        double was = Double.NaN;
+        int same = 0;
+        for (int pass = 0; pass < 200 && same < 3; pass++) {
+            laidOut(card);
+            double is = sceneY(card, words);
+            same = is == was ? same + 1 : 0;
+            was = is;
+        }
+        assertTrue(same >= 3, "the view is still being laid out: " + words + " last stood at " + was);
+        return was;
+    }
+
+    /** Waits for the card's window to lay itself out once more, in a pulse of its own. */
+    private static void laidOut(StampedDocumentCard card) throws Exception {
+        CompletableFuture<Void> pass = new CompletableFuture<>();
+        onFx(() -> {
+            Scene scene = card.fxObject().getScene();
+            scene.addPostLayoutPulseListener(new Runnable() {
+                @Override
+                public void run() {
+                    scene.removePostLayoutPulseListener(this);
+                    pass.complete(null);
+                }
+            });
+            Platform.requestNextPulse();
+            return null;
+        });
+        pass.get(30, TimeUnit.SECONDS);
     }
 
     private static void find(Node node, java.util.function.Consumer<Node> each) {
