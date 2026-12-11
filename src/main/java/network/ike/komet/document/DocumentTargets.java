@@ -207,6 +207,16 @@ public final class DocumentTargets {
         return Optional.ofNullable(blocksByKey.get(key));
     }
 
+    /**
+     * The target a link's key names.
+     *
+     * @param key the key a link is written with, the part of {@code #b1234} after the mark
+     * @return the first target, in the order of their ids, whose block has that key
+     */
+    public Optional<Target> ofKey(String key) {
+        return byId.values().stream().filter(target -> target.key().equals(key)).min(java.util.Comparator.comparing(Target::id));
+    }
+
     /** @return whether there is no target */
     public boolean isEmpty() {
         return byId.isEmpty();

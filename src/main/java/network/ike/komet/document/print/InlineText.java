@@ -62,6 +62,14 @@ public record InlineText(String text, List<Run> runs, List<Note> notes, int[] of
     /** The mark an internal link's target begins with: {@code #b1234} names a block of the document, by its key. */
     public static final String INTERNAL = "#";
 
+    /**
+     * The mark the target of a reference to another document begins with, on screen alone:
+     * {@code xref:topics/scope.adoc#exclusions} is a cross reference that found nothing in the
+     * document shown and names a document, as written. A click on it goes to that document
+     * (IKE-Network/ike-issues#1456); a page prints its words and no link.
+     */
+    public static final String REFERENCE = "xref:";
+
     /** What Asciidoctor's typographic apostrophe, {@code `'}, reads as: a right single quotation mark. */
     static final String APOSTROPHE = "\u2019";
 
@@ -360,10 +368,14 @@ public record InlineText(String text, List<Run> runs, List<Note> notes, int[] of
                         walk(span.children(), role.contains("underline") ? style.withUnderline() : role.contains("line-through") ? style.withStrike() : style);
                     }
                     case CROSS_REFERENCE -> {
+                        // what is still a reference here found no target in the document shown; on screen, one that
+                        // names another document is a link to it
+                        String linkend = span.attributes().getOrDefault("linkend", "");
+                        Run styled = !names && namesDocument(linkend) ? style.withHref(REFERENCE + linkend) : style;
                         if (span.children().isEmpty()) {
-                            emit(AsciiDocMarkdown.topicOf(span.attributes().getOrDefault("linkend", "")).replace('-', ' '), style);
+                            emit(AsciiDocMarkdown.topicOf(linkend).replace('-', ' '), styled);
                         } else {
-                            walk(span.children(), style);
+                            walk(span.children(), styled);
                         }
                     }
                     case LINK -> {
@@ -513,6 +525,15 @@ public record InlineText(String text, List<Run> runs, List<Note> notes, int[] of
             int from = out.length();
             out.append(mark);
             notes.add(new Note(number, from, out.length(), id, repeat, reader.done(span.end()), span.start()));
+        }
+
+        /** Whether a cross reference's target names a document, rather than an anchor of the document it is in. */
+        private static boolean namesDocument(String target) {
+            try {
+                return !target.isBlank() && !network.ike.komet.document.DocumentReference.parse(target).here();
+            } catch (IllegalArgumentException namesNothing) {
+                return false;
+            }
         }
 
         private void emit(String text, Run style) {

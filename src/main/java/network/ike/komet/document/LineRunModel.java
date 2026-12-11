@@ -219,8 +219,8 @@ public final class LineRunModel extends StyledTextModelViewOnlyBase {
             if (run.strike()) {
                 b.setStrikeThrough(true);
             }
-            if (run.href() != null && run.href().startsWith(InlineText.INTERNAL)) {
-                b.setTextColor(LINK);                             // a link into the document, as the PDF colours it
+            if (run.href() != null && (run.href().startsWith(InlineText.INTERNAL) || run.href().startsWith(InlineText.REFERENCE))) {
+                b.setTextColor(LINK);                             // a link into the document, as the PDF colours it, or to another document
             }
             return b.build();
         }
@@ -831,6 +831,21 @@ public final class LineRunModel extends StyledTextModelViewOnlyBase {
         }
         return spec.paragraphs().get(pos.index()).linkAt(pos.offset())
                 .filter(href -> href.startsWith(InlineText.INTERNAL)).map(href -> href.substring(InlineText.INTERNAL.length()));
+    }
+
+    /**
+     * The reference to another document at a position: what a click there follows
+     * (IKE-Network/ike-issues#1456).
+     *
+     * @param pos the position
+     * @return the reference as written, {@code topics/scope.adoc#exclusions}, or empty when the position is on none
+     */
+    public Optional<String> referenceAt(TextPos pos) {
+        if (pos == null || pos.index() < 0 || pos.index() >= spec.paragraphs().size()) {
+            return Optional.empty();
+        }
+        return spec.paragraphs().get(pos.index()).linkAt(pos.offset())
+                .filter(href -> href.startsWith(InlineText.REFERENCE)).map(href -> href.substring(InlineText.REFERENCE.length()));
     }
 
     /** @return the spec this model was built from */

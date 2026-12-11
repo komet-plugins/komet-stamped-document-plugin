@@ -227,6 +227,27 @@ public final class IncludeResolver {
     }
 
     /**
+     * Where one target leads, resolved as an include of a file resolves it: for a reference to
+     * another document, which names its document as an include does (IKE-Network/ike-issues#1456).
+     *
+     * @param repoRoot   the repository root, for keeping the answer inside it
+     * @param including  the file the target is written in, relative to the repository root
+     * @param attributes that file's attribute entries, {@link #attributeEntries}
+     * @param target     the target as written
+     * @param exists     whether a candidate, relative to the repository root, is a file the caller accepts
+     * @param underRoots the committed files whose path ends with {@value #ASCIIDOC_ROOT} and the path given
+     * @return the file it names, relative to the repository root; or why it names none
+     */
+    public static Resolution resolveTarget(Path repoRoot, Path including, Map<String, String> attributes, String target,
+                                           Predicate<Path> exists, Function<String, List<Path>> underRoots) {
+        List<Reference> written = includes(List.of("include::" + target.strip() + "[]"));
+        if (written.isEmpty()) {
+            throw new IllegalArgumentException("Not a target an include could name: " + target);
+        }
+        return resolveOne(repoRoot, including, attributes, written.getFirst(), exists, underRoots);
+    }
+
+    /**
      * The files under the AsciiDoc roots that a target names: the rule alone, for a caller that
      * looks in a tree the including file is not in (another working tree beside this one). A
      * target that does not begin with an attribute the entries leave unset names nothing here.

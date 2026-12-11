@@ -167,6 +167,14 @@ public final class DocumentSurfaceView {
         /** The selection changed by a gesture. */
         void selectionChanged();
 
+        /**
+         * The reader clicked a reference to another document (IKE-Network/ike-issues#1456).
+         *
+         * @param written the reference as written, {@code topics/scope.adoc#exclusions}
+         * @param member  the showing whose text the reference is in, from which its document is found
+         */
+        default void followReference(String written, DocumentAssembly.Member member) { }
+
         /** The view asks its card to switch views — Edit block from the pages returns to the Reading view. */
         default void viewRequested(View view) { }
 
@@ -2423,21 +2431,30 @@ public final class DocumentSurfaceView {
         if (view == View.PAGE_LAYOUT) {
             revealTarget(key);
         } else if (assembly != null) {
-            assembly.targets().block(key).ifPresent(this::revealBlock);
+            Optional<Long> block = assembly.targets().block(key);
+            if (block.isPresent() && !revealBlock(block.get())) {
+                // a block no area draws, as the anchor of an included file that has no title: the card goes to what follows it
+                assembly.targets().ofKey(key).ifPresent(target -> host.followReference("#" + target.id(), target.member()));
+            }
         }
     }
 
-    /** Scrolls the Reading view to a block's area, opening any fold that hides it. */
-    private void revealBlock(long blockNid) {
+    /**
+     * Scrolls the Reading view to a block's area, opening any fold that hides it.
+     *
+     * @return whether an area draws the block
+     */
+    private boolean revealBlock(long blockNid) {
         for (int i = 0; i < areas.size(); i++) {
             Area area = areas.get(i);
             if (area.block != null && area.block.nid() == blockNid) {
                 unfoldToShow(i);
                 surface.revealBlock(i);
                 settleOn(i, 3);
-                return;
+                return true;
             }
         }
+        return false;
     }
 
     // ── the side panel ────────────────────────────────────────────────────────
@@ -6572,7 +6589,8 @@ public final class DocumentSurfaceView {
         rta.addEventHandler(MouseEvent.MOUSE_PRESSED, e -> hidePopover());
         // a cross reference or a citation that found its target is a link: the pointer says so, and a click goes there
         rta.addEventHandler(MouseEvent.MOUSE_MOVED, e -> {
-            boolean link = area != editing && model.get().internalLinkAt(rta.getTextPosition(e.getScreenX(), e.getScreenY())).isPresent();
+            jfx.incubator.scene.control.richtext.TextPos over = area == editing ? null : rta.getTextPosition(e.getScreenX(), e.getScreenY());
+            boolean link = over != null && (model.get().internalLinkAt(over).isPresent() || model.get().referenceAt(over).isPresent());
             // the control's own text pane asks for the text cursor, and a node's cursor is shown before its parent's:
             // the hand set on the control alone was never seen
             Node text = textPane(rta, e);
@@ -6586,8 +6604,14 @@ public final class DocumentSurfaceView {
             if (area == editing || e.getButton() != MouseButton.PRIMARY || e.isShiftDown() || !e.isStillSincePress() || e.getClickCount() != 1) {
                 return;
             }
-            model.get().internalLinkAt(rta.getTextPosition(e.getScreenX(), e.getScreenY())).ifPresent(key -> {
+            jfx.incubator.scene.control.richtext.TextPos clicked = rta.getTextPosition(e.getScreenX(), e.getScreenY());
+            model.get().internalLinkAt(clicked).ifPresent(key -> {
                 follow(key);
+                e.consume();
+            });
+            // a reference that found nothing in the document shown and names another document: the card goes there
+            model.get().referenceAt(clicked).ifPresent(written -> {
+                host.followReference(written, area.member);
                 e.consume();
             });
         });

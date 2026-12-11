@@ -140,6 +140,19 @@ Outside Komet, in the Maven site or a PDF the build makes, there is no knowledge
 A file included by its ID is shown when the build finds the file whose header names that ID among the document's sources.
 In place of a document saved only in a knowledge base, the build shows one line: _Not shown here: <title> is kept in a knowledge base. Open this document in Komet to read it._
 
+== Following a reference
+
+A cross reference to a place in the document shown, such as `<<methods>>`, is a link: a click on it in the Reading view goes to the block it names.
+A reference that names another document, such as `<<scope.adoc#exclusions,the exclusions>>`, is a link too.
+A click on it shows that document on a card of its own, at the place the reference names, and the document you were reading stays where it is.
+When a card already shows that document, the journal scrolls to that card and opens no other.
+A document that the one you are reading includes whole is gone to where it is shown, on the same card.
+The other document is found the way an include line finds a file: by its path, from the folder of the file the reference is written in and through the attributes that file sets, or by its ID when the reference names it as `k:uuid=<ID>`.
+With no place named, the document opens at its beginning.
+The lines gone to are selected, and an eye marks the first of them until you move on.
+When the document or the place cannot be found, the card's footer says so and the view stays where it was.
+On a page, in the Page layout or a PDF, a reference to another document prints its words and is no link.
+
 == Sharing
 
 *More › Share…* shares the document, and the documents it includes, with everyone who syncs this knowledge base.

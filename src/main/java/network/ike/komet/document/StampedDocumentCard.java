@@ -850,6 +850,535 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         return false;
     }
 
+    // ── go to a place (IKE-Network/ike-issues#1456) ──────────────────────────
+
+    /** How tall a card opened for a go-to is, as one the Documents tray opens. */
+    private static final double OPENED_FOR_GO_TO = 900;
+
+    /**
+     * A go-to that waits for its document to be drawn.
+     *
+     * @param file   the file being opened, by its full path; null when the document is opened by its anchor
+     * @param anchor the document being opened; null when it is opened by its file
+     * @param place  the place to go to in it
+     * @param landed completed once the place stands in view, or once it is known that it will not
+     */
+    private record Arriving(Path file, PublicId anchor, DocumentPlace place, CompletableFuture<DocumentLanding> landed) { }
+
+    /** The go-to waiting for its document to be drawn, or null. */
+    private Arriving arriving;
+    /** Where the last go-to landed in the assembly shown, put again when the document is drawn again before the reader moves. */
+    private DocumentReference landedAt;
+    /** The place that go-to put: while it is still the place last put, the reader has not been taken elsewhere. */
+    private LinePlace landedPlace;
+
+    /**
+     * Where a reference's document is.
+     *
+     * @param anchor the document's anchor; null when only its file is known
+     * @param stored whether the knowledge base holds the document, so it is read from there
+     * @param file   its file by its full path, or null
+     * @param path   its path in its repository, forward slashes; empty when it has none
+     * @param reason why the reference names no document here; empty when it names one
+     */
+    private record Referred(PublicId anchor, boolean stored, Path file, String path, String reason) {
+
+        static Referred none(String reason) {
+            return new Referred(null, false, null, "", reason);
+        }
+
+        boolean found() {
+            return anchor != null || file != null;
+        }
+    }
+
+    /**
+     * Goes to a place in the document shown: its lines become the selection, the first of them is
+     * put in the middle of the view shown, whichever view that is, and the place is marked with the
+     * eye and a highlight until the reader moves. Public so another card, a link and UI automation
+     * go to a place the way the card's own lists do. Must be called on the JavaFX application
+     * thread.
+     *
+     * @param place the place, in the document the card shows
+     * @return what became of it, completed on the JavaFX application thread once the place stands in view
+     */
+    public CompletableFuture<DocumentLanding> goTo(DocumentPlace place) {
+        return goTo(DocumentReference.here(place));
+    }
+
+    /**
+     * Goes to the place a reference names. A reference with no document, or to a file the card
+     * shows by its path in the repository, the document itself or one it includes, is gone to
+     * where it is shown. A reference to another document opens that document on this card and goes
+     * to the place once it is drawn; its document is found as an include's is, from the document
+     * shown ({@link DocumentReference}).
+     * Must be called on the JavaFX application thread.
+     *
+     * @param reference the reference
+     * @return what became of it, completed on the JavaFX application thread once the place stands in view
+     */
+    public CompletableFuture<DocumentLanding> goTo(DocumentReference reference) {
+        return goTo(reference, assembly == null ? "" : assembly.host().path(), false);
+    }
+
+    /**
+     * Opens a file, as {@link #open(Path)} does, and goes to a place in it once it is drawn: one
+     * call for a link, with nothing to wait for or ask again. A card that already shows the file
+     * reads nothing again and goes to the place. Must be called on the JavaFX application thread.
+     *
+     * @param file  the file to open
+     * @param place the place in it
+     * @return what became of it, completed on the JavaFX application thread once the place stands in view,
+     *         or once the file is known not to open; a file that has no commit waits for the reader's answer
+     *         to the first commit the card offers
+     */
+    public CompletableFuture<DocumentLanding> openAt(Path file, DocumentPlace place) {
+        Path wanted = file.toAbsolutePath().normalize();
+        if (surface != null && shown != null && shownAsOf == Long.MAX_VALUE && fileOnDisk().filter(wanted::equals).isPresent()) {
+            return goTo(place);
+        }
+        CompletableFuture<DocumentLanding> landed = await(new Arriving(wanted, null, place, new CompletableFuture<>()));
+        if (surface == null) {
+            openWhenBuilt = wanted;                                // not realized yet: its first refresh opens it
+        } else {
+            open(wanted);
+        }
+        return landed;
+    }
+
+    /**
+     * Shows a document of the knowledge base, as {@link #open(PublicId)} does, and goes to a place
+     * in it once it is drawn. A card that already shows the document goes to the place. Must be
+     * called on the JavaFX application thread.
+     *
+     * @param anchor the document anchor's id
+     * @param place  the place in it
+     * @return what became of it, completed on the JavaFX application thread once the place stands in view,
+     *         or once the document is known not to open
+     */
+    public CompletableFuture<DocumentLanding> openAt(PublicId anchor, DocumentPlace place) {
+        if (surface != null && shown != null && PublicId.equals(shown.anchor(), anchor)) {
+            return goTo(place);
+        }
+        CompletableFuture<DocumentLanding> landed = await(new Arriving(null, anchor, place, new CompletableFuture<>()));
+        open(anchor);
+        return landed;
+    }
+
+    /**
+     * Shows a file at a place in a journal: on the card that already shows the file, which the
+     * journal scrolls to, or on a new card in the Reading view. What a link to a document does.
+     * Must be called on the JavaFX application thread.
+     *
+     * @param source       what asks, as the source of the event that makes a card
+     * @param journalTopic the journal's event topic
+     * @param file         the file
+     * @param place        the place in it
+     * @return what became of it, completed on the JavaFX application thread once the place stands in view
+     */
+    public static CompletableFuture<DocumentLanding> showAt(Object source, UUID journalTopic, Path file, DocumentPlace place) {
+        StampedDocumentCard showing = showingFile(file);
+        if (showing != null) {
+            dev.ikm.komet.layout_engine.window.RevealWindowEvent.reveal(showing.fxObject());
+            return showing.goTo(place);
+        }
+        return onNewCard(source, journalTopic, card -> card.openAt(file, place));
+    }
+
+    /**
+     * Shows a document of the knowledge base at a place in a journal: on the card that already
+     * shows it, or on a new card in the Reading view. Must be called on the JavaFX application
+     * thread.
+     *
+     * @param source       what asks, as the source of the event that makes a card
+     * @param journalTopic the journal's event topic
+     * @param anchor       the document anchor's id
+     * @param place        the place in it
+     * @return what became of it, completed on the JavaFX application thread once the place stands in view
+     */
+    public static CompletableFuture<DocumentLanding> showAt(Object source, UUID journalTopic, PublicId anchor, DocumentPlace place) {
+        StampedDocumentCard showing = showingDocument(anchor);
+        if (showing != null) {
+            dev.ikm.komet.layout_engine.window.RevealWindowEvent.reveal(showing.fxObject());
+            return showing.goTo(place);
+        }
+        return onNewCard(source, journalTopic, card -> card.openAt(anchor, place));
+    }
+
+    private static CompletableFuture<DocumentLanding> onNewCard(Object source, UUID journalTopic,
+                                                                 java.util.function.Function<StampedDocumentCard, CompletableFuture<DocumentLanding>> open) {
+        CompletableFuture<DocumentLanding> landed = new CompletableFuture<>();
+        dev.ikm.tinkar.events.EvtBusFactory.getDefaultEvtBus().publish(journalTopic, new dev.ikm.komet.layout_engine.host.MakeCardWindowEvent(source,
+                dev.ikm.komet.layout_engine.host.MakeCardWindowEvent.CREATE_NEW, Factory.class.getName(), null,
+                network.ike.komet.document.surface.ReadingMeasure.documentWindow(network.ike.komet.document.surface.MarkdownRichText.DEFAULT_BASE),
+                OPENED_FOR_GO_TO,
+                made -> Platform.runLater(() -> {
+                    StampedDocumentCard card = (StampedDocumentCard) made;
+                    card.views.select(DocumentSurfaceView.View.READING);
+                    open.apply(card).whenComplete((landing, failure) -> {
+                        if (failure != null) {
+                            landed.completeExceptionally(failure);
+                        } else {
+                            landed.complete(landing);
+                        }
+                    });
+                    dev.ikm.komet.layout_engine.window.RevealWindowEvent.reveal(card.fxObject());
+                })));
+        return landed;
+    }
+
+    /**
+     * Goes to a reference read from a file of the assembly shown.
+     *
+     * @param from        the path of the member the reference is read from: what a reference with no document is in,
+     *                    and what another document's path is found from
+     * @param anotherCard whether another document is shown on a card of its own, as a click on a
+     *                    reference shows it, rather than on this card
+     */
+    private CompletableFuture<DocumentLanding> goTo(DocumentReference reference, String from, boolean anotherCard) {
+        if (surface != null && assembly != null && shown != null) {
+            String path = reference.here() ? from : reference.document();
+            // a path read from a file's text is found from that file's folder, so only a caller's is first a path shown here
+            if (reference.here() || !anotherCard && !assembly.showings(path).isEmpty()) {
+                return find(path, reference.place()).thenCompose(found -> {
+                    List<DocumentAssembly.Member> showings = assembly.showings(path);
+                    if (found.outcome() == DocumentPlaces.Outcome.NOT_SHOWN_HERE && !showings.isEmpty()
+                            && showings.stream().noneMatch(DocumentAssembly.Member::whole)) {
+                        // the document shows a part of the file that leaves the place out: the file itself has it
+                        PublicId whole = showings.getFirst().document().anchor();
+                        Path file = repoRoot == null ? null : repoRoot.resolve(path).toAbsolutePath().normalize();
+                        return follow(new Referred(whole, true, file != null && Files.isRegularFile(file) ? file : null, path, ""), reference, anotherCard);
+                    }
+                    return land(found, reference, path);
+                });
+            }
+        } else if (reference.here()) {
+            return notLanded(reference, "No document is shown.");
+        }
+        DocumentAssembly in = assembly;
+        List<String> lines = in == null ? List.of() : in.showings(from).stream().findFirst().orElse(in.host())
+                .document().lines().stream().map(StoredLine::text).toList();
+        Path root = repoRoot;
+        long person = editCoordinate().getAuthorNidForChanges();
+        String said = statusLine.getText();
+        String finding = "Finding " + reference.document() + " …";
+        statusLine.setText(finding);
+        return CompletableFuture.supplyAsync(() -> refer(reference.document(), from, lines, root, person))
+                .handle((referred, failure) -> {
+                    if (failure != null) {
+                        Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
+                        LOG.info("Finding the document {} failed", reference.document(), cause);
+                        return Referred.none("Could not find " + reference.document() + ": " + cause.getMessage());
+                    }
+                    return referred;
+                })
+                .thenComposeAsync(referred -> {
+                    if (finding.equals(statusLine.getText())) {
+                        statusLine.setText(said);                      // found or not, what follows says what there is to say
+                    }
+                    return follow(referred, reference, anotherCard);
+                }, Platform::runLater);
+    }
+
+    /**
+     * Follows a reference to another document that the reader clicked in the Reading view: the
+     * card that already shows the document is shown, or a new card of this journal opens it, and
+     * either goes to the place the reference names.
+     */
+    @Override
+    public void followReference(String written, DocumentAssembly.Member member) {
+        DocumentReference reference;
+        try {
+            reference = DocumentReference.parse(written);
+        } catch (IllegalArgumentException namesNothing) {
+            statusLine.setText("The reference names no document: " + written);
+            return;
+        }
+        goTo(reference, member != null ? member.path() : assembly == null ? "" : assembly.host().path(), true)
+                .whenComplete((landing, failure) -> {
+                    if (failure != null) {
+                        LOG.warn("Following the reference {} failed", written, failure);
+                        Platform.runLater(() -> statusLine.setText("The reference could not be followed: " + written));
+                    }
+                });
+    }
+
+    /** Goes to a place in a document found for a reference: where this card shows it, else on this card or another. */
+    private CompletableFuture<DocumentLanding> follow(Referred referred, DocumentReference reference, boolean anotherCard) {
+        if (!referred.found()) {
+            return notLanded(reference, referred.reason());
+        }
+        if (assembly != null && surface != null) {
+            // shown here after all, under the path the reference came to: the document itself, or a file it includes whole
+            for (DocumentAssembly.Member member : assembly.members()) {
+                boolean same = referred.anchor() != null ? PublicId.equals(member.document().anchor(), referred.anchor())
+                        : repoRoot != null && !member.path().isEmpty() && repoRoot.resolve(member.path()).toAbsolutePath().normalize().equals(referred.file());
+                if (same && member.whole()) {
+                    return find(member.path(), reference.place()).thenCompose(found -> land(found, reference, member.path()));
+                }
+            }
+        }
+        // a file is opened as Open file… opens it, read up to its repository's last commit before it is drawn, so it is
+        // drawn once; the knowledge base's copy is shown only when there is no file to read
+        boolean fromStore = referred.file() == null;
+        if (anotherCard && journalTopic() != null) {
+            statusLine.setText("Shown on its own card: " + (referred.path().isEmpty() ? reference.document() : referred.path()));
+            return fromStore ? showAt(fxObject(), journalTopic(), referred.anchor(), reference.place())
+                    : showAt(fxObject(), journalTopic(), referred.file(), reference.place());
+        }
+        return fromStore ? openAt(referred.anchor(), reference.place()) : openAt(referred.file(), reference.place());
+    }
+
+    /**
+     * Finds a reference's document as an include's target is found ({@link IncludeResolver}): by
+     * its identity, or by its path through the attribute entries of the file the reference is read
+     * from, the AsciiDoc roots, and that file's folder, among the committed files of the working
+     * tree and of the trees beside it; with no working tree, among the paths the knowledge base
+     * records. A path no file is found at that way is read as a path in the repository, as an
+     * annotation names its file. Off the FX thread: it reads the knowledge base and asks git.
+     */
+    private static Referred refer(String target, String from, List<String> fromLines, Path root, long personNid) {
+        if (IncludeResolver.byIdentity(target)) {
+            Optional<UUID> identity = IncludeResolver.identity(target);
+            if (identity.isEmpty()) {
+                return Referred.none(target + " names no document ID.");
+            }
+            Optional<DocumentIdentity.Found> found = DocumentIdentity.readIn(identity.get(), personNid);
+            if (found.isEmpty()) {
+                return Referred.none("No document with ID " + identity.get() + " is in this knowledge base.");
+            }
+            return found.get().absent().isEmpty() ? new Referred(found.get().anchor(), true, null, found.get().path(), "")
+                    : Referred.none(found.get().absent() + ".");
+        }
+        Path given;
+        try {
+            given = Path.of(target);
+        } catch (java.nio.file.InvalidPathException notAPath) {
+            return Referred.none(target + " is not a path.");
+        }
+        if (given.isAbsolute()) {
+            return Files.isRegularFile(given) ? new Referred(null, false, given.normalize(), "", "") : Referred.none("No file " + given + ".");
+        }
+        List<Path> trees = new ArrayList<>();
+        if (root != null) {
+            trees.add(root);
+            trees.addAll(WorkingTrees.beside(root).trees());
+        }
+        Map<Path, java.util.Set<String>> committed = new HashMap<>();
+        java.util.function.Function<Path, java.util.Set<String>> committedPaths = tree -> committed.computeIfAbsent(tree, t -> {
+            try {
+                return new java.util.LinkedHashSet<>(GitOperations.committedPaths(t));
+            } catch (IOException e) {
+                LOG.warn("Listing the committed files of {} failed: {}", t, e.getMessage());
+                return java.util.Set.of();
+            }
+        });
+        Map<String, List<PublicId>> recorded = root == null ? GitDocumentMaterializer.storedDocumentsByPath() : Map.of();
+        java.util.function.Predicate<Path> exists = candidate -> {
+            String path = candidate.toString().replace('\\', '/');
+            return root == null ? recorded.containsKey(path) : trees.stream().anyMatch(tree -> committedPaths.apply(tree).contains(path));
+        };
+        java.util.function.Function<String, List<Path>> underRoots = rest -> {
+            if (root == null) {
+                return IncludeResolver.endingWith(recorded.keySet(), rest);
+            }
+            for (Path tree : trees) {
+                List<Path> found = IncludeResolver.endingWith(committedPaths.apply(tree), rest);
+                if (!found.isEmpty()) {
+                    return found;
+                }
+            }
+            return List.of();
+        };
+        Path including = Path.of(from == null || IncludeResolver.byIdentity(from) ? "" : from);
+        IncludeResolver.Resolution resolution = IncludeResolver.resolveTarget(root != null ? root : Path.of("/").toAbsolutePath(), including,
+                IncludeResolver.attributeEntries(fromLines), target, exists, underRoots);
+        Optional<Path> resolved = resolution.resolved();
+        if (resolved.isEmpty() && !given.normalize().startsWith("..") && exists.test(given.normalize())) {
+            resolved = Optional.of(given.normalize());             // not beside the file it is read from: a path in the repository, as an annotation names its file
+        }
+        if (resolved.isEmpty()) {
+            return Referred.none("No document " + target + ": " + resolution.reason() + ".");
+        }
+        String path = resolved.get().toString().replace('\\', '/');
+        if (root == null) {
+            return new Referred(recorded.get(path).getFirst(), true, null, path, "");
+        }
+        for (Path tree : trees) {
+            if (committedPaths.apply(tree).contains(path)) {
+                PublicId anchor = GitDocumentMaterializer.documentAnchor(tree, path);
+                boolean stored = GitDocumentMaterializer.recordedPath(anchor).isPresent();
+                Path file = tree.resolve(path).toAbsolutePath().normalize();
+                if (!stored && !Files.isRegularFile(file)) {
+                    return Referred.none(path + " is committed in " + tree.getFileName() + ", and its file is not in the working tree.");
+                }
+                return new Referred(anchor, stored, Files.isRegularFile(file) ? file : null, path, "");
+            }
+        }
+        return Referred.none("No document " + target + " is committed here.");
+    }
+
+    /**
+     * Where a place stands in the assembly shown. Lines named at a commit are found by the file as
+     * it stood then, which is read off the FX thread; every other place is found at once.
+     *
+     * @return where it stands, completed on the JavaFX application thread
+     */
+    private CompletableFuture<DocumentPlaces.Found> find(String path, DocumentPlace place) {
+        DocumentPlaces.Components components = id -> PrimitiveData.get().hasPublicId(id)
+                ? java.util.OptionalLong.of(PrimitiveData.nid(id)) : java.util.OptionalLong.empty();
+        if (!(place instanceof DocumentPlace.Lines lines) || !lines.atRevision()) {
+            return CompletableFuture.completedFuture(DocumentPlaces.find(assembly, path, place, this::ordinalOf, (member, revision) -> Optional.empty(), components));
+        }
+        List<DocumentAssembly.Member> showings = path == null || path.isEmpty() ? List.of(assembly.host()) : assembly.showings(path);
+        Map<String, Loaded> read = members;
+        Path root = repoRoot;
+        return CompletableFuture.supplyAsync(() -> {
+            Map<String, List<StoredLine>> then = new HashMap<>();
+            for (DocumentAssembly.Member member : showings) {
+                try {
+                    linesAt(member, read.get(member.path()), root, lines.revision()).ifPresent(past -> then.put(member.path(), past));
+                } catch (RuntimeException unread) {
+                    LOG.info("Reading {} as of commit {} failed: {}", member.path(), lines.revision(), unread.getMessage());
+                }
+            }
+            return then;
+        }).thenApplyAsync(then -> assembly == null ? DocumentPlaces.Found.not(DocumentPlaces.Outcome.NOT_FOUND, "No document is shown.")
+                : DocumentPlaces.find(assembly, path, place, this::ordinalOf, (member, revision) -> Optional.ofNullable(then.get(member.path())), components),
+                Platform::runLater);
+    }
+
+    /** The lines of a member's file as it stood at a commit, when the commit's time can be told. Off the FX thread. */
+    private static Optional<List<StoredLine>> linesAt(DocumentAssembly.Member member, Loaded loaded, Path root, String revision) {
+        java.util.OptionalLong time = commitTime(loaded, root, revision);
+        if (time.isEmpty() || member.document().anchor() == null) {
+            return Optional.empty();
+        }
+        return GitDocumentMaterializer.load(member.document().anchor(), false, time.getAsLong()).map(StoredDocument::lines);
+    }
+
+    /**
+     * The time of a commit, as the STAMPs of the lines it wrote carry it: from what the card read of
+     * the file's commits, else from the repository, since a commit an annotation names need not be
+     * one that changed the file.
+     */
+    private static java.util.OptionalLong commitTime(Loaded loaded, Path root, String revision) {
+        if (revision == null || !revision.matches("[0-9a-fA-F]{4,64}")) {
+            return java.util.OptionalLong.empty();                 // only a commit's id is given to git
+        }
+        if (loaded != null) {
+            for (Map.Entry<String, design.knowledge.stamp.adoc.model.StampRecord> known : loaded.summaries().records().entrySet()) {
+                if (sameCommit(known.getKey(), revision)) {
+                    return java.util.OptionalLong.of(known.getValue().time().toEpochMilli());
+                }
+            }
+        }
+        if (root != null) {
+            try {
+                GitOperations.Run run = GitOperations.git(root, "log", "-1", "--format=%at", revision);
+                if (run.ok()) {
+                    return java.util.OptionalLong.of(Long.parseLong(run.output().strip()) * 1000);
+                }
+            } catch (IOException | NumberFormatException untold) {
+                LOG.info("The time of commit {} could not be read from {}: {}", revision, root, untold.getMessage());
+            }
+        }
+        return java.util.OptionalLong.empty();
+    }
+
+    /** Puts a place found in view, selects its lines and marks it; or says why it was not found. */
+    private CompletableFuture<DocumentLanding> land(DocumentPlaces.Found found, DocumentReference reference, String path) {
+        if (!found.found()) {
+            return notLanded(reference, found.said());
+        }
+        CompletableFuture<DocumentLanding> landed = new CompletableFuture<>();
+        Runnable stands = () -> landed.complete(new DocumentLanding(true, reference, found.said()));
+        if (reference.place() instanceof DocumentPlace.Top) {
+            landedAt = null;
+            landedPlace = null;
+            placeLine(new LinePlace(found.first(), 0), PlaceWords.NONE, false, stands);
+        } else {
+            surface.goTo(found.first(), found.last());
+            LinePlace place = new LinePlace(found.first(), LinePlace.MIDDLE);
+            landedAt = new DocumentReference(path, reference.place());
+            landedPlace = place;
+            placeLine(place, new PlaceWords("", found.last()), true, stands);
+        }
+        readingAt(found.first());
+        if (!found.said().isEmpty()) {
+            statusLine.setText(found.said());
+        }
+        return landed;
+    }
+
+    private CompletableFuture<DocumentLanding> notLanded(DocumentReference reference, String why) {
+        if (statusLine != null && why != null && !why.isBlank()) {
+            statusLine.setText(why);
+        }
+        return CompletableFuture.completedFuture(new DocumentLanding(false, reference, why == null ? "" : why));
+    }
+
+    /** Has a go-to wait for its document; one that was waiting will not land. */
+    private CompletableFuture<DocumentLanding> await(Arriving next) {
+        notArrived("Another document was asked for before this one was drawn.");
+        arriving = next;
+        return next.landed();
+    }
+
+    /** The go-to waiting for a document, if there is one, will not land: its document did not open. */
+    private void notArrived(String why) {
+        Arriving waiting = arriving;
+        arriving = null;
+        if (waiting != null) {
+            waiting.landed().complete(new DocumentLanding(false, DocumentReference.here(waiting.place()), why));
+        }
+    }
+
+    /**
+     * A document has been drawn: the go-to that waited for it goes to its place, and with none
+     * waiting, the place the last go-to landed at is put again when the same document was drawn
+     * again and the reader has not moved, as when its repository had moved on and it was read anew.
+     *
+     * @param again    whether the document drawn is the one that was shown
+     * @param eyeShown whether the eye stood at a place before the drawing: it goes as soon as the reader moves
+     */
+    private void arrive(boolean again, boolean eyeShown) {
+        Arriving waiting = arriving;
+        if (waiting != null) {
+            boolean awaited = waiting.file() != null ? fileOnDisk().filter(waiting.file()::equals).isPresent()
+                    : PublicId.equals(shown.anchor(), waiting.anchor())
+                    || DocumentIdentity.replacedBy(waiting.anchor()).filter(now -> PublicId.equals(now, shown.anchor())).isPresent();
+            if (awaited) {
+                arriving = null;
+                Platform.runLater(() -> goTo(waiting.place()).whenComplete((landing, failure) -> {
+                    if (failure != null) {
+                        waiting.landed().completeExceptionally(failure);
+                    } else {
+                        waiting.landed().complete(landing);
+                    }
+                }));
+            } else if (!again) {
+                notArrived("Another document was opened.");
+            }
+            return;
+        }
+        if (!again) {
+            landedAt = null;
+            landedPlace = null;
+        } else if (eyeShown && landedAt != null && landedPlace != null && landedPlace == lastPlaced) {
+            DocumentReference back = landedAt;
+            Platform.runLater(() -> {
+                if (assembly != null && !assembly.showings(back.document()).isEmpty()) {
+                    find(back.document(), back.place()).thenAccept(found -> {
+                        if (found.found()) {
+                            land(found, back, back.document());
+                        }
+                    });
+                }
+            });
+        }
+    }
+
     // ── toolbar ───────────────────────────────────────────────────────────────
 
     @Override
@@ -2202,10 +2731,12 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             if (failure != null) {
                 statusLine.setText("Could not read the document: " + failure.getMessage());
                 LOG.warn("Loading {} failed", anchor, failure);
+                notArrived(statusLine.getText());
                 return;
             }
             if (loaded == null) {
                 statusLine.setText("The store holds no manifest for that document.");
+                notArrived(statusLine.getText());
                 return;
             }
             if (keptHere.get()) {
@@ -2306,6 +2837,15 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
      * @param mark  whether to mark the place once it stands: the eye, the highlights
      */
     private void placeLine(LinePlace place, PlaceWords words, boolean mark) {
+        placeLine(place, words, mark, null);
+    }
+
+    /**
+     * As {@link #placeLine(LinePlace, PlaceWords, boolean)}, for a caller that waits for the place.
+     *
+     * @param then run once the place stands in the view and is marked; may be null
+     */
+    private void placeLine(LinePlace place, PlaceWords words, boolean mark, Runnable then) {
         Runnable carried = places.putting(place, this::linePlace);
         lastPlaced = place;
         carriedWords = words;
@@ -2313,6 +2853,9 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             carried.run();
             if (mark) {
                 markPlace(place, words);
+            }
+            if (then != null) {
+                then.run();
             }
         };
         switch (surface.view()) {
@@ -2450,6 +2993,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             lastPlaced = null;
             carriedWords = PlaceWords.NONE;
         }
+        boolean eyeShown = placeEye.showing();
         placeEye.hide();                                               // the reading the eye pointed into is drawn again
         shown = loaded.document();
         assembly = opened.assembly();
@@ -2478,6 +3022,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         if (replacing != null) {
             Platform.runLater(replacing);                              // once this showing has said what it has to say
         }
+        arrive(again, eyeShown);                                       // a go-to that waited for this document, or the place one landed at
         fillAttributesMenu();
         pendingEdit = members.values().stream().anyMatch(Loaded::pending);
         repositoryPanel.refresh(state -> {
@@ -4075,10 +4620,12 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             }
         } catch (IOException e) {
             statusLine.setText("git could not be run: " + e.getMessage());
+            notArrived(statusLine.getText());
             return;
         }
         int includes = includeCount(root.get(), relative);
         if (includes < 0) {
+            notArrived(statusLine.getText());
             return;
         }
         repoRoot = root.get();
@@ -4128,7 +4675,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                 }
                 return new Materialized(result.name(), result.anchor(), "Read " + relative + " from a folder without git, as one version"
                         + (result.commits() == 0 ? "" : ": " + result.lines() + " line(s)")
-                        + ". History and Commit need git; More › Start Git History makes the folder a repository.");
+                        + ". History and Commit need git; More › Start Git History makes the folder a repository.", "");
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
@@ -4243,6 +4790,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         confirm.getButtonTypes().setAll(commit, ButtonType.CANCEL);
         confirm.initOwner(window());
         if (confirm.showAndWait().filter(b -> b == commit).isEmpty()) {
+            notArrived(relative + " has no commit, and none was made.");
             return;
         }
         String path = relative.toString().replace('\\', '/');
@@ -4252,10 +4800,12 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                     if (failure != null) {
                         Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
                         statusLine.setText("git commit could not run: " + cause.getMessage());
+                        notArrived(statusLine.getText());
                         return;
                     }
                     if (!committed.ok()) {
                         statusLine.setText("Not committed: " + committed.output().replace('\n', ' '));
+                        notArrived(statusLine.getText());
                         return;
                     }
                     repositoryReport = "First commit " + committed.sha().substring(0, 7) + ", nothing pushed.";
@@ -4285,17 +4835,40 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         if (file.isEmpty() || !Files.isRegularFile(repoRoot.resolve(file.get()))) {
             return;
         }
-        String key = PREF_READ_AT + shown.anchor().asUuidArray()[0];
-        if (state.headSha().equals(preferences().get(key, ""))) {
+        UUID document = shown.anchor().asUuidArray()[0];
+        String key = PREF_READ_AT + document;
+        if (sameCommit(state.headSha(), preferences().get(key, ""))) {
             return;
         }
-        preferences().put(key, state.headSha());                       // before the reading, which shows the document again
+        rememberRead(shown.anchor(), state.headSha());                 // before the reading, which shows the document again
         syncPreferences();
         if (stored(state.headSha())) {
             return;                                                    // the knowledge base has that commit: one this card made, or one read before
         }
         LOG.info("The repository of {} stands at {}, which this card has not read: materializing it", file.get(), state.headSha());
         materializeFile(repoRoot, file.get());
+    }
+
+    /**
+     * Remembers the commit this card read a document into the knowledge base at, so the card that has
+     * just read a file does not read it again because its repository's last commit is one the file is
+     * not in (IKE-Network/ike-issues#1456). Nothing is remembered for a reading that names no commit,
+     * as one of a folder without git.
+     */
+    private void rememberRead(PublicId anchor, String head) {
+        if (head == null || head.isBlank()) {
+            return;
+        }
+        preferences().put(PREF_READ_AT + anchor.asUuidArray()[0], head);
+    }
+
+    /**
+     * Whether two commit ids name one commit: git writes a commit's id whole or shortened, and the
+     * repository's state gives HEAD shortened where a materialization gives it whole.
+     */
+    static boolean sameCommit(String one, String other) {
+        return one != null && other != null && !one.isBlank() && !other.isBlank()
+                && (one.startsWith(other) || other.startsWith(one));
     }
 
     /**
@@ -4330,7 +4903,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
     }
 
     /** What a materialization wrote, for the card to show: the document opened and the report on it. */
-    private record Materialized(String name, PublicId anchor, String report) { }
+    private record Materialized(String name, PublicId anchor, String report, String head) { }
 
     /** Writes assemblies on a thread of their own, which may wait while a person has paused the run. */
     private static final java.util.concurrent.Executor ASSEMBLY_WRITER =
@@ -4359,7 +4932,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                         + (result.note().isEmpty() ? "" : " " + result.note())
                         + (settlement.settled() || settlement.rebased() ? " Edit in Komet: " + describe(settlement) : "")
                         + (saved.isEmpty() ? "" : " " + saved)
-                        + VertexMaterializer.fallbackNote());
+                        + VertexMaterializer.fallbackNote(), result.headSha());
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
@@ -4419,7 +4992,8 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                     report.append("\nNot resolved: ").append(u);
                 }
                 report.append(VertexMaterializer.fallbackNote());
-                return new Written(result, new Materialized(result.assembly().name(), result.assembly().anchor(), report.toString()));
+                return new Written(result, new Materialized(result.assembly().name(), result.assembly().anchor(), report.toString(),
+                        result.stopped() ? "" : result.assembly().headSha()));   // a stopped run has not read every file
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
@@ -4427,6 +5001,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             materializing.finished(written == null ? null : written.result(), failure);
             if (failure == null && written.materialized() == null) {
                 statusLine.setText("Stopped before any file was materialized.");
+                notArrived(statusLine.getText());
                 return;
             }
             showMaterialized(relative, written == null ? null : written.materialized(), failure);
@@ -4439,10 +5014,13 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
             statusLine.setText("Materialization failed: " + cause.getMessage());
             LOG.warn("Materializing {} failed", relative, cause);
+            notArrived(statusLine.getText());
             return;
         }
         preferences().put(PREF_DOCUMENT, materialized.name());
         preferences().put(PREF_FILE, relative.toString().replace('\\', '/'));
+        // the file was read from git at this commit just now: the card does not read it a second time once it is shown
+        rememberRead(materialized.anchor(), materialized.head());
         syncPreferences();
         String report = (repositoryReport == null ? "" : repositoryReport + " ") + materialized.report();
         repositoryReport = null;

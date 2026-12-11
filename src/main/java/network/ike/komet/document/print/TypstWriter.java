@@ -998,8 +998,8 @@ public final class TypstWriter {
         if (run.highlight()) {
             body = "#highlight(fill: rgb(\"#fff3a3\"))[" + body + "];";
         }
-        if (run.href() == null) {
-            return body;
+        if (run.href() == null || run.href().startsWith(InlineText.REFERENCE)) {
+            return body;                                           // a reference to another document prints its words: a page has nowhere to follow it
         }
         if (run.href().startsWith(InlineText.INTERNAL) && LABEL_NAME.matcher(run.href().substring(1)).matches()) {
             return "#ike-ref(<" + TARGET_LABEL + run.href().substring(1) + ">)[" + body + "];";
