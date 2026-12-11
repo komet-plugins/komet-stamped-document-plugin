@@ -375,18 +375,20 @@ class DocumentGoToIT {
         settle();
         assertTrue(byFile.found(), byFile.said());
         assertEquals(List.of(terms, terms), selected(card), "the heading the anchor stands before, in the file as this document shows it");
-        assertTrue(sceneY(card, "Terms") < before - 200, "and the view has moved to it: from " + before + " to " + sceneY(card, "Terms"));
+        double moved = still(card, "Terms");
+        assertTrue(moved < before - 200, "and the view has moved to it: from " + before + " to " + moved);
         assertTrue(onFx(() -> card.shown().orElseThrow().lines().stream().anyMatch(l -> l.text().equals("= Host"))), "on the same card");
 
         // a click on the link in the text goes there too, though no area of the Reading view draws the anchor's own block
         assertTrue(go(card, DocumentReference.here(DocumentPlace.top())).found());
-        double top = sceneY(card, "Terms");
+        double top = still(card, "Terms");
         assertTrue(top > before - 50, "the view is back at the document's beginning: " + top);
         assertEquals("terms", clickLink(card, true).replaceFirst("^b\\d+$", "terms"), "the reference is a link into the document shown");
         settle();
         await("the click goes to the heading", () -> card.lineSelection().map(s -> s.min() == terms && s.max() == terms).orElse(false));
         settle();
-        assertTrue(sceneY(card, "Terms") < top - 200, "and the view has moved to it: from " + top + " to " + sceneY(card, "Terms"));
+        double movedAgain = still(card, "Terms");
+        assertTrue(movedAgain < top - 200, "and the view has moved to it: from " + top + " to " + movedAgain);
     }
 
     /** Where the first drawn text that ends with the words given stands in its scene, top edge. */
@@ -499,6 +501,20 @@ class DocumentGoToIT {
      * @return what the link names: a block's key, or a reference as written; null when the view draws none
      */
     private static String clickLink(StampedDocumentCard card, boolean internal) throws Exception {
+        // A view newly shown has nothing to click until its window lays it out: its controls have no skins yet, so
+        // the text below them is not found (Reactor Test 430, 2026-12-11). So the link is looked for after a layout
+        // pass of the window, and after the next one while none is found.
+        for (int pass = 0; pass < 200; pass++) {
+            laidOut(card);
+            String clicked = clickLinkAsLaidOut(card, internal);
+            if (clicked != null) {
+                return clicked;
+            }
+        }
+        return null;
+    }
+
+    private static String clickLinkAsLaidOut(StampedDocumentCard card, boolean internal) throws Exception {
         return onFx(() -> {
             List<RichTextArea> areas = new ArrayList<>();
             collect(card.fxObject(), areas);
