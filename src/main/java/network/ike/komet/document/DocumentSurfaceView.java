@@ -1430,8 +1430,12 @@ public final class DocumentSurfaceView {
             surface.setBlocks(sources.stream().map(a -> a.documentBlock).toList());
         }
         render();
-        // The section at the top is read from laid-out bounds: two pulses after the stack joins layout.
-        javafx.application.Platform.runLater(() -> javafx.application.Platform.runLater(this::updateRunningHead));
+        // The section at the top is read from laid-out bounds. Two turns after the stack joins layout there may
+        // have been no layout pass, so the surface lays the stack out before the section is read.
+        javafx.application.Platform.runLater(() -> javafx.application.Platform.runLater(() -> {
+            surface.layOutNow();
+            updateRunningHead();
+        }));
     }
 
     /** The header's section line: the section of the block at the top of the viewport; the host learns whose block it is in either view. */

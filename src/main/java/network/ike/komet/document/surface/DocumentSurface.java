@@ -1363,8 +1363,7 @@ public final class DocumentSurface extends BorderPane {
      */
     private void awaitSettledLayout(int attempt, double lastHeight, Runnable action) {
         Platform.runLater(() -> {
-            stack.applyCss();
-            stack.layout();
+            layOutNow();
             double height = stack.getBoundsInLocal().getHeight();
             boolean settled = attempt >= 2 && height > 0 && height == lastHeight
                     && scroll.getViewportBounds().getHeight() > 0;
@@ -1385,6 +1384,32 @@ public final class DocumentSurface extends BorderPane {
                 awaitSettledLayout(attempt + 1, height, action);
             }
         });
+    }
+
+    /**
+     * Lays the stack out now, so that what follows reads the blocks' places from a layout that
+     * has happened. A turn or two of the application thread after blocks are set, there may have
+     * been no layout pass: until one, every new block stands at the top, and the block at the
+     * viewport's top reads as the last (the running head named the document's last section until
+     * the reader scrolled, 2026-12-11).
+     *
+     * <p>In a window that has not laid the surface out at all, the window is laid out first, as
+     * its next pass would. Until then the scroll pane has no skin: the stack is not in the scene
+     * and the viewport has no bounds. A place put on a card as soon as the card was made waited
+     * the sixty turns of {@link #awaitSettledLayout} out in a few milliseconds there, and was put
+     * nowhere (DocumentGoToSlowPassesIT; on a busy build machine a window's first pass comes late).
+     *
+     * <p>Call it from a turn of the application thread, not from a layout pass or from a listener
+     * that a layout can fire.
+     */
+    public void layOutNow() {
+        javafx.scene.Scene scene = getScene();
+        if (scene != null && scroll.getSkin() == null) {
+            applyCss();
+            scene.getRoot().layout();
+        }
+        stack.applyCss();
+        stack.layout();
     }
 
     /** The first block-level text selection on the surface, or {@code null} when there is none. */

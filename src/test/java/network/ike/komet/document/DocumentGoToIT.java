@@ -370,6 +370,7 @@ class DocumentGoToIT {
         });
         assertTrue(terms > 0, "the document shows the file it includes");
         double before = still(card, "Terms");
+        assertEquals("", runningHead(card), "the running head names no section while the document stands at its beginning");
 
         DocumentLanding byFile = onFx(() -> card.goTo(DocumentReference.parse("xref:appendix.adoc#terms[the terms by their file]"))).get(30, TimeUnit.SECONDS);
         settle();
@@ -391,12 +392,13 @@ class DocumentGoToIT {
         assertTrue(movedAgain < top - 200, "and the view has moved to it: from " + top + " to " + movedAgain);
     }
 
-    /** Where the first drawn text that ends with the words given stands in its scene, top edge. */
+    /** Where the first text of the document that ends with the words given stands in its scene, top edge. */
     private static double sceneY(StampedDocumentCard card, String words) throws Exception {
         return onFx(() -> {
             double[] at = {Double.NaN};
             find(card.fxObject(), node -> {
-                if (Double.isNaN(at[0]) && node instanceof javafx.scene.text.Text text && text.getText() != null && text.getText().strip().endsWith(words)) {
+                if (Double.isNaN(at[0]) && node instanceof javafx.scene.text.Text text && text.getText() != null && text.getText().strip().endsWith(words)
+                        && inDocumentText(text)) {
                     at[0] = text.localToScene(text.getBoundsInLocal()).getMinY();
                 }
             });
@@ -404,8 +406,23 @@ class DocumentGoToIT {
         });
     }
 
+    /** Whether a text is drawn in the document's own text, not in the running head above it or a panel beside it. */
+    private static boolean inDocumentText(Node text) {
+        for (Node up = text.getParent(); up != null; up = up.getParent()) {
+            if (up instanceof RichTextArea) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The section the running head above the document names. */
+    private static String runningHead(StampedDocumentCard card) throws Exception {
+        return onFx(() -> card.fxObject().lookup("#stampedDocumentHeaderSection") instanceof Label section ? section.getText() : null);
+    }
+
     /**
-     * Where the first drawn text that ends with the words given stands once its window has stopped laying it out.
+     * Where the first text of the document that ends with the words given stands once its window has stopped laying it out.
      *
      * <p>A document newly shown gives each block its height in the window's first layout pass; until then every
      * block stands a little taller, and what is far down the document stands lower than it will. A place read
@@ -701,7 +718,7 @@ class DocumentGoToIT {
         });
     }
 
-    private static <T> T onFx(Callable<T> work) throws Exception {
+    static <T> T onFx(Callable<T> work) throws Exception {
         if (Platform.isFxApplicationThread()) {
             return work.call();
         }
