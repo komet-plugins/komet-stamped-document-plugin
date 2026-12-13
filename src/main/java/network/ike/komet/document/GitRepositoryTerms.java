@@ -18,58 +18,44 @@ package network.ike.komet.document;
 import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.common.id.PublicIds;
 import dev.ikm.tinkar.common.service.PrimitiveData;
-import dev.ikm.tinkar.common.util.uuid.UuidT5Generator;
 import dev.ikm.tinkar.entity.EntityService;
 import dev.ikm.tinkar.entity.SemanticEntity;
 import dev.ikm.tinkar.entity.SemanticEntityVersion;
-import dev.ikm.tinkar.terms.EntityProxy;
+import dev.ikm.tinkar.terms.ConceptFacade;
+import dev.ikm.tinkar.terms.PatternFacade;
+import network.ike.foundation.ike.bindings.IkeConcept;
+import network.ike.foundation.ike.bindings.IkePattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Optional;
-import java.util.UUID;
 
 /**
- * A plugin-side <em>proposal</em> for the terminology a materialized document needs to say where
- * it came from (ike-lab-documents topic {@code dev-stamped-document-surface}, phase 4;
- * IKE-Network/ike-issues#1307): a <b>Git repository</b> concept, with a <b>Git repository
- * pattern</b> whose fields are the remote URL and the default branch, referenced from the
- * git-source pattern's versions so that a document records its repository beside its path and
- * commit.
+ * The terms a materialized document says where it came from with (ike-lab-documents topic
+ * {@code dev-stamped-document-surface}, phase 4; IKE-Network/ike-issues#1307): the <b>Git
+ * repository</b> concept and the <b>Git repository pattern</b>, whose fields are the remote URL
+ * and the branch the document was read on. A semantic of the pattern is on the document, beside
+ * its git source.
  *
- * <p>Nothing is minted here. Starter-set terminology goes through KEC and a checkpoint
- * ({@code dev-enum-concept-bindings}), so the proposal names the concept, the pattern and its
- * fields, and {@link #record} writes a repository semantic only once the store holds the
- * pattern — a store without it leaves the write out and says so in the log. The proxies below
- * are stand-ins in the plugin's own namespace, to be replaced by the starter set's identities
- * when the proposal is accepted.
- *
- * <table>
- * <caption>The proposal</caption>
- * <tr><th>Term</th><th>Kind</th><th>Definition</th></tr>
- * <tr><td>Git repository</td><td>concept</td><td>A git repository a document was materialized from, named by its remote URL</td></tr>
- * <tr><td>Git repository pattern</td><td>pattern on the document anchor</td><td>field 1: remote URL (string); field 2: default branch (string)</td></tr>
- * <tr><td>Git source pattern, field 3</td><td>field added to the existing pattern</td><td>the Git repository concept the source was read from</td></tr>
- * </table>
+ * <p>Both are the IKE starter set's (IKE-Network/ike-issues#1468, row AC2); the plugin proposed
+ * them and once named them by stand-in identities of its own. {@link #recorded} reads a
+ * document's repository from a knowledge base that has the pattern. {@link #record} does not
+ * write one yet: which STAMP the record is written at, and whether a remote that is a folder on
+ * one machine belongs in a knowledge base others read, are still to be decided.
  */
 public final class GitRepositoryTerms {
 
     private static final Logger LOG = LoggerFactory.getLogger(GitRepositoryTerms.class);
 
-    /** The plugin's namespace for the stand-in identities; the starter set's replace them. */
-    private static final UUID PROPOSAL_NAMESPACE = UUID.fromString("7c2a6e9e-5c43-5d0a-9b7a-2f3f6b2b3e41");
+    /** A git repository a document was materialized from: the starter set's concept. */
+    public static final ConceptFacade GIT_REPOSITORY = IkeConcept.GIT_REPOSITORY;
 
-    /** The proposed concept. */
-    public static final EntityProxy.Concept GIT_REPOSITORY = EntityProxy.Concept.make("Git repository (proposed)",
-            UuidT5Generator.get(PROPOSAL_NAMESPACE, "Git repository (IkeFoundation)"));
-
-    /** The proposed pattern: remote URL, default branch. */
-    public static final EntityProxy.Pattern GIT_REPOSITORY_PATTERN = EntityProxy.Pattern.make("Git repository pattern (proposed)",
-            UuidT5Generator.get(PROPOSAL_NAMESPACE, "Git repository pattern (IkeFoundation)"));
+    /** The starter set's pattern: the remote URL, then the branch the document was read on. */
+    public static final PatternFacade GIT_REPOSITORY_PATTERN = IkePattern.GIT_REPOSITORY_PATTERN;
 
     private GitRepositoryTerms() { }
 
-    /** @return whether the store holds the proposed pattern, so a repository can be recorded */
+    /** @return whether the knowledge base has the pattern: one built from a starter set of 2026-12 or later */
     public static boolean available() {
         return PrimitiveData.get().hasPublicId(GIT_REPOSITORY_PATTERN.publicId());
     }
@@ -109,8 +95,8 @@ public final class GitRepositoryTerms {
     }
 
     /**
-     * Records where a document came from, when the store holds the proposed pattern; otherwise
-     * does nothing but say so, since the write is optional until the terminology exists.
+     * Records where a document came from. Nothing is written yet (see the class comment), so
+     * the answer is always {@code false}.
      *
      * @param anchor        the document anchor
      * @param remoteUrl     the remote URL git reports
@@ -119,12 +105,12 @@ public final class GitRepositoryTerms {
      */
     public static boolean record(PublicId anchor, String remoteUrl, String defaultBranch) {
         if (!available()) {
-            LOG.info("Not recording the repository of {}: the store has no Git repository pattern yet (a starter-set proposal)",
+            LOG.debug("Not recording the repository of {}: this knowledge base has no Git repository pattern",
                     PublicIds.of(anchor.asUuidArray()).idString());
             return false;
         }
-        LOG.info("The Git repository pattern is in the store; recording {} on {} is the next step once its identities are the starter set's",
-                remoteUrl, defaultBranch);
+        LOG.debug("Not recording {} on {} as the repository of {}: the write is not built yet",
+                remoteUrl, defaultBranch, PublicIds.of(anchor.asUuidArray()).idString());
         return false;
     }
 }
