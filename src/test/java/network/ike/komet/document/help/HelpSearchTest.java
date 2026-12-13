@@ -26,9 +26,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class HelpSearchTest {
 
     private final HelpSearch search = new HelpSearch(List.of(
-            new HelpSearch.Page("overview", "The card", "The card shows a document kept in git. Open a file from git to begin."),
-            new HelpSearch.Page("kinds", "Kinds of data", "Ephemeral data is kept in git. Instance data is kept only in the store."),
-            new HelpSearch.Page("stores", "Stores", "A memory-only store writes nothing.")));
+            new HelpSearch.Page("book", "overview", "The card", "The card shows a document kept in git. Open a file from git to begin."),
+            new HelpSearch.Page("book", "kinds", "Kinds of data", "Ephemeral data is kept in git. Instance data is kept only in the store."),
+            new HelpSearch.Page("book", "stores", "Stores", "A memory-only store writes nothing.")));
 
     @Test
     void everyWordMustAppear() {
@@ -51,6 +51,17 @@ class HelpSearchTest {
     void theSnippetShowsTheFirstUse() {
         String snippet = search.find("memory-only").getFirst().snippet();
         assertTrue(snippet.contains("memory-only store"), snippet);
+    }
+
+    @Test
+    void aSearchOverBooksReadsEachTopicAsTheViewerShowsIt() {
+        HelpSearch documents = HelpSearch.of(List.of(new DocumentHelp()));
+        List<HelpSearch.Hit> hits = documents.find("memory-only");
+        assertEquals("stores", hits.getFirst().topicId(), "the stores topic is about memory-only stores: " + hits);
+        assertEquals(DocumentHelp.BOOK_ID, hits.getFirst().bookId());
+        assertTrue(hits.stream().noneMatch(hit -> hit.snippet().contains("xref:") || hit.snippet().contains("[[")),
+                "snippets are text, not AsciiDoc: " + hits);
+        assertTrue(hits.getFirst().snippet().contains("memory-only"), hits.getFirst().snippet());
     }
 
     private static List<String> ids(List<HelpSearch.Hit> hits) {

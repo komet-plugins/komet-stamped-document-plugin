@@ -321,19 +321,7 @@ final class AsciiDocHelpViewer implements KlHelpViewer {
     /** The search over the book, made on the first search from every topic in its contents. */
     private HelpSearch index() {
         if (index == null) {
-            List<HelpSearch.Page> pages = new ArrayList<>();
-            for (KlHelpProvider.Entry entry : book.contents()) {
-                List<RichParagraph> paragraphs = new ArrayList<>();
-                List<String> plain = new ArrayList<>();
-                new MarkdownRichTextRenderer(BASE_SIZE, InlineDecorator.PLAIN)
-                        .render(markdownOf(entry.topicId()), BASE_STYLE, paragraphs, plain);
-                // The topic's title heads its text; a snippet that repeated it would say nothing.
-                if (!plain.isEmpty() && plain.getFirst().strip().equals(entry.title())) {
-                    plain.removeFirst();
-                }
-                pages.add(new HelpSearch.Page(entry.topicId(), entry.title(), String.join("\n", plain)));
-            }
-            index = new HelpSearch(pages);
+            index = HelpSearch.of(List.of(book));
         }
         return index;
     }

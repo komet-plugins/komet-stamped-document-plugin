@@ -15,47 +15,98 @@
  */
 package network.ike.komet.document.help;
 
+import dev.ikm.komet.layout.help.KlHelpProvider;
+import dev.ikm.komet.markdown.richtext.InlineDecorator;
+import dev.ikm.komet.markdown.richtext.MarkdownRichTextRenderer;
+import jfx.incubator.scene.control.richtext.model.RichParagraph;
+import jfx.incubator.scene.control.richtext.model.StyleAttributeMap;
+import network.ike.komet.document.AsciiDocMarkdown;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 
 /**
- * Searches a help book's topics by the words a person types: a topic matches when every word
- * appears in its title or text, case-insensitively, and topics whose title holds the words come
- * first, then those that use them most. A help book is a dozen topics, read whole, so the search
- * holds their text and scans it.
+ * Searches help books' topics by the words a person types: a topic matches when every word appears in its title
+ * or text, case-insensitively, and topics whose title contains the words come first, then those that use them
+ * most. A book is a few dozen topics, read whole, so the search keeps their text and scans it.
+ *
+ * <p>The help viewer searches its book with it, and the Komet Assistant searches every book with it, so both
+ * find the same topics for the same words.
  */
-final class HelpSearch {
+public final class HelpSearch {
 
     /**
      * A topic as the search reads it.
      *
-     * @param topicId the topic's identifier
+     * @param bookId  the identifier of the topic's book
+     * @param topicId the topic's identifier within its book
      * @param title   its title
      * @param text    its text as read, without markup
      */
-    record Page(String topicId, String title, String text) {
+    public record Page(String bookId, String topicId, String title, String text) {
     }
 
     /**
      * A topic that matched.
      *
-     * @param topicId the topic's identifier
+     * @param bookId  the identifier of the topic's book
+     * @param topicId the topic's identifier within its book
      * @param title   its title
      * @param snippet the text around the first word's first use in it
      */
-    record Hit(String topicId, String title, String snippet) {
+    public record Hit(String bookId, String topicId, String title, String snippet) {
     }
 
     private static final int SNIPPET_BEFORE = 40;
     private static final int SNIPPET_LENGTH = 140;
 
+    /** The size the text is laid out at; reading it as text, any size reads the same. */
+    private static final StyleAttributeMap BASE_STYLE = StyleAttributeMap.builder().setFontSize(13).build();
+
     private final List<Page> pages;
 
-    HelpSearch(List<Page> pages) {
+    /**
+     * A search over the given topics.
+     *
+     * @param pages the topics, in the order a tie between them keeps
+     */
+    public HelpSearch(List<Page> pages) {
         this.pages = List.copyOf(pages);
+    }
+
+    /**
+     * A search over every topic in the books' contents, in the books' order and then each book's, each topic
+     * read as the help viewer shows it: its AsciiDoc as Markdown, laid out, as text. Laying the text out makes
+     * no window, so any thread may call this.
+     *
+     * @param books the books
+     * @return the search
+     */
+    public static HelpSearch of(List<KlHelpProvider> books) {
+        List<Page> pages = new ArrayList<>();
+        for (KlHelpProvider book : books) {
+            for (KlHelpProvider.Entry entry : book.contents()) {
+                Optional<String> source = book.source(entry.topicId());
+                if (source.isEmpty()) {
+                    continue;
+                }
+                List<RichParagraph> paragraphs = new ArrayList<>();
+                List<String> plain = new ArrayList<>();
+                // A renderer of its own for each topic: a renderer keeps the column widths of the tables it laid out.
+                new MarkdownRichTextRenderer(13, InlineDecorator.PLAIN)
+                        .render(AsciiDocMarkdown.markdown(source.get()), BASE_STYLE, paragraphs, plain);
+                // The topic's title heads its text; a snippet that repeated it would say nothing.
+                if (!plain.isEmpty() && plain.getFirst().strip().equals(entry.title())) {
+                    plain.removeFirst();
+                }
+                pages.add(new Page(book.bookId(), entry.topicId(), entry.title(), String.join("\n", plain)));
+            }
+        }
+        return new HelpSearch(pages);
     }
 
     /**
@@ -64,7 +115,7 @@ final class HelpSearch {
      * @param query the words, separated by spaces
      * @return the matching topics, best first; empty for a blank query
      */
-    List<Hit> find(String query) {
+    public List<Hit> find(String query) {
         String[] words = Arrays.stream(query.toLowerCase(Locale.ROOT).strip().split("\\s+"))
                 .filter(word -> !word.isEmpty()).toArray(String[]::new);
         if (words.length == 0) {
@@ -90,7 +141,7 @@ final class HelpSearch {
                 uses += count;
             }
             if (all) {
-                scored.add(new Scored(new Hit(page.topicId(), page.title(), snippet(page.text(), text, words[0])), titleWords, uses, i));
+                scored.add(new Scored(new Hit(page.bookId(), page.topicId(), page.title(), snippet(page.text(), text, words[0])), titleWords, uses, i));
             }
         }
         scored.sort(Comparator.comparingInt(Scored::titleWords).reversed()
