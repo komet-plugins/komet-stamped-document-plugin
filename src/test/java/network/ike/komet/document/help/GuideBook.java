@@ -15,24 +15,19 @@
  */
 package network.ike.komet.document.help;
 
-import dev.ikm.komet.layout.help.KlHelpTopic;
+import dev.ikm.komet.layout.help.KlHelp;
 import dev.ikm.komet.layout.help.KlResourceHelpProvider;
 
 /**
- * The stamped document's help book: AsciiDoc in this jar, under
- * {@code META-INF/komet-help/komet-stamped-document-plugin}, found by a card's help drawer through
- * PluggableService.
+ * Using Komet, the IKE user guide's book, as the tests read it: the released book the build unpacks into the
+ * test classes, under {@code META-INF/komet-help/using-komet/}, read as Komet's desktop reads it.
  */
-public final class DocumentHelp extends KlResourceHelpProvider {
+public final class GuideBook extends KlResourceHelpProvider {
 
-    /** The book's identifier, the directory its pages are in. */
-    public static final String BOOK_ID = "komet-stamped-document-plugin";
+    /** Using Komet, the book Komet's desktop provides and the IKE Document card opens. */
+    public static final GuideBook USING_KOMET = new GuideBook();
 
-    /** The stamped-document card's topic. */
-    public static final KlHelpTopic STAMPED_DOCUMENT = new KlHelpTopic(BOOK_ID, "stamped-document");
-
-    /** Public no-arg constructor, for the service loader. */
-    public DocumentHelp() {
-        super(BOOK_ID, "IKE documents");
+    private GuideBook() {
+        super(KlHelp.USING_KOMET, "Using Komet");
     }
 }

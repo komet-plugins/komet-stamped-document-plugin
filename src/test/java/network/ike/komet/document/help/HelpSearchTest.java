@@ -55,10 +55,10 @@ class HelpSearchTest {
 
     @Test
     void aSearchOverBooksReadsEachTopicAsTheViewerShowsIt() {
-        HelpSearch documents = HelpSearch.of(List.of(new DocumentHelp()));
+        HelpSearch documents = HelpSearch.of(List.of(GuideBook.USING_KOMET));
         List<HelpSearch.Hit> hits = documents.find("memory-only");
-        assertEquals("stores", hits.getFirst().topicId(), "the stores topic is about memory-only stores: " + hits);
-        assertEquals(DocumentHelp.BOOK_ID, hits.getFirst().bookId());
+        assertEquals("komet-stores", hits.getFirst().topicId(), "the stores topic is about memory-only stores: " + hits);
+        assertEquals(GuideBook.USING_KOMET.bookId(), hits.getFirst().bookId());
         assertTrue(hits.stream().noneMatch(hit -> hit.snippet().contains("xref:") || hit.snippet().contains("[[")),
                 "snippets are text, not AsciiDoc: " + hits);
         assertTrue(hits.getFirst().snippet().contains("memory-only"), hits.getFirst().snippet());

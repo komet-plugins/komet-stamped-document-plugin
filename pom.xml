@@ -83,6 +83,9 @@
         <source-coloring-core.version>152</source-coloring-core.version>
         <!-- The IKE starter set: its generated bindings, and the data the integration tests load. -->
         <ike-starter-set.version>1-SNAPSHOT</ike-starter-set.version>
+        <!-- Using Komet, the IKE user guide's book the help search is tested on; the card's help topic is
+             in it (IKE-Network/ike-issues#1472). -->
+        <ike-user-guide.version>1</ike-user-guide.version>
         <!-- komet-bom does not manage the gRPC plugin; the property lets a release retarget it. -->
         <komet-grpc-plugin.version>6-SNAPSHOT</komet-grpc-plugin.version>
         <test.excludedGroups>external</test.excludedGroups>
@@ -385,6 +388,28 @@
                             <overWriteReleases>false</overWriteReleases>
                             <overWriteSnapshots>false</overWriteSnapshots>
                             <overWriteIfNewer>true</overWriteIfNewer>
+                        </configuration>
+                    </execution>
+                    <!-- Using Komet, unpacked into the test classes, where the tests' GuideBook reads it as
+                         Komet's desktop does. -->
+                    <execution>
+                        <id>unpack-user-guide</id>
+                        <phase>generate-test-resources</phase>
+                        <goals>
+                            <goal>unpack</goal>
+                        </goals>
+                        <configuration>
+                            <artifactItems combine.self="override">
+                                <artifactItem>
+                                    <groupId>network.ike.guides</groupId>
+                                    <artifactId>using-komet</artifactId>
+                                    <version>${ike-user-guide.version}</version>
+                                    <classifier>komet-help</classifier>
+                                    <type>jar</type>
+                                    <includes>META-INF/komet-help/**</includes>
+                                    <outputDirectory>${project.build.testOutputDirectory}</outputDirectory>
+                                </artifactItem>
+                            </artifactItems>
                         </configuration>
                     </execution>
                 </executions>

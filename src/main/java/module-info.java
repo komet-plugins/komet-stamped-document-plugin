@@ -90,10 +90,7 @@ module komet.stamped.document {
             with network.ike.komet.document.DocumentNavigatorTrayProvider;
     provides dev.ikm.komet.layout.body.KlJournalBodyProvider
             with network.ike.komet.document.DocumentJournalBody.Provider;
-    // The plugin's help book (AsciiDoc under META-INF/komet-help) and the viewer that renders
-    // AsciiDoc help, for this book and every other a plugin carries.
-    provides dev.ikm.komet.layout.help.KlHelpProvider
-            with network.ike.komet.document.help.DocumentHelp;
+    // The viewer that renders AsciiDoc help, for every help book Komet has.
     provides dev.ikm.komet.layout.help.KlHelpViewer.Factory
             with network.ike.komet.document.help.AsciiDocHelpViewerFactory;
     // Saved layouts that name a class by its komet-claude-plugin package still restore.

@@ -603,8 +603,9 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         }
     }
 
-    /** The card's help: the stamped-document topic of this plugin's own help book. */
-    static final KlHelpTopic HELP_TOPIC = network.ike.komet.document.help.DocumentHelp.STAMPED_DOCUMENT;
+    /** The card's help: the IKE Document card's topic in Using Komet, the user guide's book. */
+    static final KlHelpTopic HELP_TOPIC = new KlHelpTopic(dev.ikm.komet.layout.help.KlHelp.USING_KOMET,
+            "komet-stamped-document");
 
     @Override
     protected Optional<KlHelpTopic> helpTopic() {
