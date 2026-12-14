@@ -24,6 +24,8 @@ import design.knowledge.stamp.adoc.dialect.InlineMarkup.Span;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -37,8 +39,9 @@ import java.util.regex.Pattern;
  * terms), listings and literal blocks fenced code, admonitions quoted with their label, tables
  * GFM tables. A cross reference becomes a link whose destination is {@code xref:} and the
  * target, which the help viewer follows to another topic of the book; a URL link keeps its
- * address. Footnotes, anchors, concealed index terms and images are left out: help is read in a
- * narrow drawer.
+ * address. A block image becomes a Markdown image when the caller says where its picture is read
+ * from ({@link #markdown(String, Figures)}). Footnotes, anchors, concealed index terms and diagram
+ * sources are left out.
  */
 public final class AsciiDocMarkdown {
 
@@ -53,26 +56,104 @@ public final class AsciiDocMarkdown {
     private static final Pattern ADMONITION_PREFIX = Pattern.compile("^(NOTE|TIP|WARNING|IMPORTANT|CAUTION):\\s+");
     private static final Pattern MARKDOWN_BLOCK_START = Pattern.compile("^(#|>|[-+*]\\s|\\d+[.)]\\s)");
     private static final String INDENT = "   ";
+    private static final Pattern IMAGE_MACRO = Pattern.compile("^image::([^\\s\\[][^\\[]*)\\[(.*)]$");
+    private static final Pattern NAMED_ALT = Pattern.compile("(?:^|,)\\s*alt\\s*=\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|[^,]*)");
+    private static final Pattern FIRST_POSITIONAL = Pattern.compile("^\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|[^,=\"]*?)\\s*(?:,|$)");
 
     private AsciiDocMarkdown() {
     }
 
+    /** Where the pictures a topic shows are read from. */
+    @FunctionalInterface
+    public interface Figures {
+
+        /** No picture is drawn: for text read without a book to read its pictures from. */
+        Figures NONE = path -> Optional.empty();
+
+        /**
+         * The address of a picture a topic shows.
+         *
+         * @param path the picture's path as the topic's image macro names it, {@code images/trash-window.png}
+         * @return the address it is read from, or empty when it is not drawn
+         */
+        Optional<String> address(String path);
+    }
+
     /**
-     * Projects a topic.
+     * Projects a topic, without its pictures.
      *
      * @param adoc the topic's AsciiDoc source
      * @return its Markdown
      */
     public static String markdown(String adoc) {
+        return markdown(adoc, Figures.NONE);
+    }
+
+    /**
+     * Projects a topic with its pictures: each block image whose address the figures give becomes a Markdown
+     * image, a paragraph of its own whose text is the picture's alt text; the others are left out.
+     *
+     * @param adoc    the topic's AsciiDoc source
+     * @param figures where its pictures are read from
+     * @return its Markdown
+     */
+    public static String markdown(String adoc, Figures figures) {
         Document document = IkeDialectParser.parse(adoc);
         StringBuilder md = new StringBuilder();
         if (!document.title().isBlank()) {
             md.append("# ").append(inline(document, document.title())).append("\n\n");
         }
         for (Block block : document.root().children()) {
-            block(document, block, md);
+            block(document, block, md, figures);
         }
         return md.toString().strip() + "\n";
+    }
+
+    /**
+     * The text an image macro gives a reader who cannot see the picture: its {@code alt} attribute, else its first
+     * positional attribute.
+     *
+     * @param attributes the macro's attribute list, between its brackets: {@code "The trash window, empty",600}
+     * @return the text, without its quotes; empty when the macro gives none
+     */
+    static String altText(String attributes) {
+        Matcher named = NAMED_ALT.matcher(attributes);
+        if (named.find()) {
+            return unquoted(named.group(1));
+        }
+        Matcher first = FIRST_POSITIONAL.matcher(attributes);
+        return first.find() ? unquoted(first.group(1)) : "";
+    }
+
+    private static String unquoted(String value) {
+        String text = value.strip();
+        if (text.length() >= 2 && text.startsWith("\"") && text.endsWith("\"")) {
+            text = text.substring(1, text.length() - 1).replace("\\\"", "\"");
+        }
+        return text;
+    }
+
+    /**
+     * A block image as a Markdown image, when its picture can be read; its block title, as for any block, above.
+     * The parser gives an image without a {@code .Title} line its target as its title, so the title is drawn only
+     * when the block has that line.
+     */
+    private static void figure(Document document, Block block, StringBuilder md, Figures figures) {
+        boolean titled = block.lines().stream().map(document::line).anyMatch(line -> BLOCK_TITLE.matcher(line).matches());
+        for (String line : contentLines(document, block)) {
+            Matcher image = IMAGE_MACRO.matcher(line.strip());
+            if (image.matches()) {
+                Optional<String> address = figures.address(image.group(1).strip());
+                if (address.isPresent() && address.get().indexOf('<') < 0 && address.get().indexOf('>') < 0) {
+                    if (titled) {
+                        title(document, block, md);
+                    }
+                    md.append("![").append(escape(altText(image.group(2)))).append("](<")
+                            .append(address.get()).append(">)\n\n");
+                }
+                return;
+            }
+        }
     }
 
     /**
@@ -94,48 +175,49 @@ public final class AsciiDocMarkdown {
         return topic;
     }
 
-    private static void block(Document document, Block block, StringBuilder md) {
+    private static void block(Document document, Block block, StringBuilder md, Figures figures) {
         switch (block.kind()) {
             case SECTION -> {
                 md.append("#".repeat(Math.min(block.level() + 1, 6))).append(' ')
                         .append(inline(document, block.title())).append("\n\n");
-                children(document, block, md);
+                children(document, block, md, figures);
             }
             case PARAGRAPH -> paragraph(document, block, md);
-            case LIST -> list(document, block, md, "");
+            case LIST -> list(document, block, md, "", figures);
             case LISTING, LITERAL -> listing(document, block, md);
-            case ADMONITION -> admonition(document, block, md);
+            case ADMONITION -> admonition(document, block, md, figures);
             case TABLE -> table(document, block, md);
             case QUOTE -> {
                 StringBuilder quoted = new StringBuilder();
                 title(document, block, quoted);
-                body(document, block, quoted);
+                body(document, block, quoted, figures);
                 md.append(quote(quoted.toString())).append("\n\n");
             }
             case EXAMPLE, SIDEBAR, OPEN -> {
                 title(document, block, md);
-                body(document, block, md);
+                body(document, block, md, figures);
             }
-            case IMAGE, DIAGRAM, BIBLIOGRAPHY_ENTRY -> {
-                // Not drawn in the help drawer.
+            case IMAGE -> figure(document, block, md, figures);
+            case DIAGRAM, BIBLIOGRAPHY_ENTRY -> {
+                // A diagram's source is not a picture; a bibliography entry is not help.
             }
             default -> {
                 title(document, block, md);
-                body(document, block, md);
+                body(document, block, md, figures);
             }
         }
     }
 
-    private static void children(Document document, Block block, StringBuilder md) {
+    private static void children(Document document, Block block, StringBuilder md, Figures figures) {
         for (Block child : block.children()) {
-            block(document, child, md);
+            block(document, child, md, figures);
         }
     }
 
     /** A container's children, or its own lines as a paragraph when it has none. */
-    private static void body(Document document, Block block, StringBuilder md) {
+    private static void body(Document document, Block block, StringBuilder md, Figures figures) {
         if (block.isContainer()) {
-            children(document, block, md);
+            children(document, block, md, figures);
         } else {
             prose(document, contentLines(document, block), md);
         }
@@ -168,7 +250,7 @@ public final class AsciiDocMarkdown {
         md.append(text).append("\n\n");
     }
 
-    private static void list(Document document, Block list, StringBuilder md, String indent) {
+    private static void list(Document document, Block list, StringBuilder md, String indent, Figures figures) {
         String style = list.parameters().toLowerCase(Locale.ROOT);
         boolean ordered = style.contains("ordered") && !style.contains("unordered");
         boolean description = style.contains("description");
@@ -198,9 +280,9 @@ public final class AsciiDocMarkdown {
             for (Block child : item.children()) {
                 StringBuilder nested = new StringBuilder();
                 if (child.kind() == Block.Kind.LIST) {
-                    list(document, child, nested, "");
+                    list(document, child, nested, "", figures);
                 } else {
-                    block(document, child, nested);
+                    block(document, child, nested, figures);
                 }
                 for (String line : nested.toString().strip().split("\n", -1)) {
                     md.append(line.isEmpty() ? "" : indent + INDENT + line).append('\n');
@@ -225,12 +307,12 @@ public final class AsciiDocMarkdown {
         md.append("```\n\n");
     }
 
-    private static void admonition(Document document, Block block, StringBuilder md) {
+    private static void admonition(Document document, Block block, StringBuilder md, Figures figures) {
         String kind = block.parameters().replaceAll("[\\[\\]]", "").split(",")[0].strip();
         String label = kind.isEmpty() ? "Note" : kind.charAt(0) + kind.substring(1).toLowerCase(Locale.ROOT);
         StringBuilder inner = new StringBuilder();
         if (block.isContainer()) {
-            children(document, block, inner);
+            children(document, block, inner, figures);
         } else {
             List<String> lines = new ArrayList<>(contentLines(document, block));
             if (!lines.isEmpty()) {

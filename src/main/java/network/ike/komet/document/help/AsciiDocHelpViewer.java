@@ -59,6 +59,7 @@ import org.slf4j.LoggerFactory;
 
 import java.awt.Desktop;
 import java.net.URI;
+import java.net.URL;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -67,6 +68,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 /**
  * Shows a help book in a card's help drawer: one topic at a time in the rich text control every
@@ -83,6 +85,10 @@ final class AsciiDocHelpViewer implements KlHelpViewer {
 
     private static final double BASE_SIZE = 13;
     private static final double BLOCK_SPACING = 7;
+    /** The text's padding and its vertical scroll bar, beside a picture fitted to the page. */
+    private static final double PICTURE_MARGIN = 32;
+    /** The kinds of picture JavaFX draws; a topic's other pictures, such as SVG, are left out. */
+    private static final Pattern DRAWN_PICTURE = Pattern.compile("(?i).+\\.(png|jpe?g|gif|bmp)");
     private static final Color LINK_COLOR = Color.web("#2f62c4");
     private static final StyleAttributeMap BASE_STYLE = StyleAttributeMap.builder().setFontSize(BASE_SIZE).build();
 
@@ -129,6 +135,7 @@ final class AsciiDocHelpViewer implements KlHelpViewer {
         this.book = book;
         renderer.setBlockSpacing(BLOCK_SPACING);
         page = new MarkdownEditPane("", false, this::render);
+        renderer.setImageWidth(page.renderedView().widthProperty().subtract(PICTURE_MARGIN));
 
         Label title = new Label("Help · " + book.title());
         title.getStyleClass().add("help-book-title");
@@ -240,8 +247,21 @@ final class AsciiDocHelpViewer implements KlHelpViewer {
 
     private String markdownOf(String topicId) {
         return markdown.computeIfAbsent(topicId, id -> book.source(id)
-                .map(AsciiDocMarkdown::markdown)
+                .map(source -> markdown(book, source))
                 .orElse("# No such topic\n\n" + book.title() + " has no topic named `" + id + "`.\n"));
+    }
+
+    /**
+     * A topic as the viewer shows it: its AsciiDoc as Markdown, with the pictures of the book that JavaFX draws.
+     *
+     * @param book   the topic's book, which supplies its pictures
+     * @param source the topic's AsciiDoc
+     * @return its Markdown
+     */
+    static String markdown(KlHelpProvider book, String source) {
+        return AsciiDocMarkdown.markdown(source, path -> DRAWN_PICTURE.matcher(path).matches()
+                ? book.resource(path).map(URL::toExternalForm)
+                : Optional.empty());
     }
 
     private StyledTextModel render(String text) {

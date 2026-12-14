@@ -20,7 +20,6 @@ import dev.ikm.komet.markdown.richtext.InlineDecorator;
 import dev.ikm.komet.markdown.richtext.MarkdownRichTextRenderer;
 import jfx.incubator.scene.control.richtext.model.RichParagraph;
 import jfx.incubator.scene.control.richtext.model.StyleAttributeMap;
-import network.ike.komet.document.AsciiDocMarkdown;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -98,7 +97,7 @@ public final class HelpSearch {
                 List<String> plain = new ArrayList<>();
                 // A renderer of its own for each topic: a renderer keeps the column widths of the tables it laid out.
                 new MarkdownRichTextRenderer(13, InlineDecorator.PLAIN)
-                        .render(AsciiDocMarkdown.markdown(source.get()), BASE_STYLE, paragraphs, plain);
+                        .render(AsciiDocHelpViewer.markdown(book, source.get()), BASE_STYLE, paragraphs, plain);
                 // The topic's title heads its text; a snippet that repeated it would say nothing.
                 if (!plain.isEmpty() && plain.getFirst().strip().equals(entry.title())) {
                     plain.removeFirst();

@@ -19,6 +19,8 @@ import network.ike.komet.document.AsciiDocMarkdown;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.Optional;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -80,5 +82,46 @@ class AsciiDocMarkdownTest {
     void tablesBecomeGfmTables() {
         String md = AsciiDocMarkdown.markdown("|===\n| Kind | Record\n\n| Ephemeral | git\n|===\n");
         assertEquals("| Kind | Record |\n| --- | --- |\n| Ephemeral | git |\n", md);
+    }
+
+    /** Pictures as a book supplies them: by their path in the book, at an address of the test's making. */
+    private static final AsciiDocMarkdown.Figures BOOK = path -> Optional.of("jar:file:/book.jar!/" + path);
+
+    @Test
+    void aBlockImageBecomesAMarkdownImageWithItsAltText() {
+        String md = AsciiDocMarkdown.markdown(
+                "Before.\n\nimage::images/trash.png[\"The trash window, empty: nothing to restore\",600]\n\nAfter.\n", BOOK);
+        assertEquals("Before.\n\n![The trash window, empty: nothing to restore](<jar:file:/book.jar!/images/trash.png>)\n\nAfter.\n", md);
+    }
+
+    @Test
+    void anImagesAltTextIsItsAltAttributeElseItsFirstPositionalOne() {
+        assertTrue(AsciiDocMarkdown.markdown("image::images/a.png[width=300,alt=\"Named [alt]\"]\n", BOOK)
+                .startsWith("![Named \\[alt\\]]("));
+        assertTrue(AsciiDocMarkdown.markdown("image::images/a.png[Plain alt, 300]\n", BOOK).startsWith("![Plain alt]("));
+        assertTrue(AsciiDocMarkdown.markdown("image::images/a.png[width=300]\n", BOOK).startsWith("![]("));
+        assertTrue(AsciiDocMarkdown.markdown("image::images/a.png[]\n", BOOK).startsWith("![]("));
+    }
+
+    @Test
+    void anImagesBlockTitleStandsAboveIt() {
+        String md = AsciiDocMarkdown.markdown(".The trash\nimage::images/trash.png[Trash]\n", BOOK);
+        assertEquals("**The trash**\n\n![Trash](<jar:file:/book.jar!/images/trash.png>)\n", md);
+    }
+
+    @Test
+    void anImageInAListItemIsIndentedUnderIt() {
+        String md = AsciiDocMarkdown.markdown("* Open the trash.\n+\nimage::images/trash.png[Trash]\n", BOOK);
+        // The continuation's "+" ends the item's line with a hard break, as for any block attached to an item.
+        assertEquals("- Open the trash.  \n   ![Trash](<jar:file:/book.jar!/images/trash.png>)\n", md);
+    }
+
+    @Test
+    void anImageWithoutAnAddressIsLeftOut() {
+        String source = "Before.\n\nimage::images/trash.png[Trash]\n\nAfter.\n";
+        assertEquals("Before.\n\nAfter.\n", AsciiDocMarkdown.markdown(source));
+        assertEquals("Before.\n\nAfter.\n", AsciiDocMarkdown.markdown(source, path -> Optional.empty()));
+        assertEquals("Before.\n\nAfter.\n", AsciiDocMarkdown.markdown(source, path -> Optional.of("file:/a<b>.png")),
+                "an address Markdown cannot hold");
     }
 }
