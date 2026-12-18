@@ -71,7 +71,7 @@
         <!-- Main-line Komet BOM; manages the tinkar-core and komet versions. Matches ike-komet-wsr. -->
         <komet-bom.version>3.0.12-SNAPSHOT</komet-bom.version>
         <!-- stamp-adoc-core (ike-issues#468); komet-desktop stages the same version into plugins/. -->
-        <stamp-adoc-core.version>1.4.0-SNAPSHOT</stamp-adoc-core.version>
+        <stamp-adoc-core.version>1.4.0</stamp-adoc-core.version>
         <!-- semantic-linebreak-core and semantic-linebreak-asciidoctor (IKE-Network/ike-issues#1439): the one
              engine of semantic line breaks and Asciidoctor as its authority, the same two the doc build's tool
              runs, behind Semantic Line Breaks and the save preference; komet-desktop stages the same version
