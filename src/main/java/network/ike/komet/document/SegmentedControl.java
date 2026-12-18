@@ -40,6 +40,10 @@ import java.util.function.Function;
  * arrows move the selection when the control has focus. It is a radio group to assistive
  * technology, each segment a radio item.
  *
+ * <p>A control made by {@link #unanswered} is the one exception: it stands with no segment
+ * selected until one is chosen, as a question not yet answered does, and {@link #clear()} takes
+ * its selection away again. A click on its selected segment still does nothing.
+ *
  * @param <T> the value a segment stands for
  */
 public final class SegmentedControl<T> extends HBox {
@@ -48,6 +52,10 @@ public final class SegmentedControl<T> extends HBox {
     private final List<ToggleButton> segments = new ArrayList<>();
     private final List<T> values = new ArrayList<>();
     private final ReadOnlyObjectWrapper<T> value = new ReadOnlyObjectWrapper<>();
+    /** Whether the control may stand with no segment selected. */
+    private final boolean mayBeUnanswered;
+    /** Set while {@link #clear()} takes the selection away, so the group does not put it back. */
+    private boolean clearing;
 
     /**
      * @param options  the values in order
@@ -72,6 +80,28 @@ public final class SegmentedControl<T> extends HBox {
      */
     public SegmentedControl(List<T> options, Function<T, String> label, Function<T, String> tooltip, Function<T, String> id,
                      Function<T, String> icon) {
+        this(options, label, tooltip, id, icon, false);
+    }
+
+    /**
+     * A segmented control with no segment selected, for a choice that has not been made yet: a
+     * question's answers. Its value is null until a segment is chosen, and after {@link #clear()}.
+     *
+     * @param options  the values in order
+     * @param label    the text of a value's segment
+     * @param tooltip  the tooltip of a value's segment, or {@code null} for none
+     * @param id       the id of a value's segment
+     * @param <T>      the value a segment stands for
+     * @return the control, with nothing selected
+     */
+    public static <T> SegmentedControl<T> unanswered(List<T> options, Function<T, String> label, Function<T, String> tooltip,
+                                                     Function<T, String> id) {
+        return new SegmentedControl<>(options, label, tooltip, id, null, true);
+    }
+
+    private SegmentedControl(List<T> options, Function<T, String> label, Function<T, String> tooltip, Function<T, String> id,
+                             Function<T, String> icon, boolean mayBeUnanswered) {
+        this.mayBeUnanswered = mayBeUnanswered;
         setSpacing(0);
         // a row taller than the segments stretches this box: the segments stand in its middle, level with the controls beside it
         setAlignment(javafx.geometry.Pos.CENTER_LEFT);
@@ -97,7 +127,8 @@ public final class SegmentedControl<T> extends HBox {
             }
             segment.setOnKeyPressed(e -> {
                 if (e.getCode() == KeyCode.LEFT || e.getCode() == KeyCode.RIGHT) {
-                    int at = values.indexOf(value.get());
+                    // with nothing selected yet, the arrows start from the segment that has the keyboard
+                    int at = value.get() == null ? segments.indexOf(segment) : values.indexOf(value.get());
                     int to = Math.clamp(at + (e.getCode() == KeyCode.LEFT ? -1 : 1), 0, values.size() - 1);
                     select(values.get(to));
                     segments.get(to).requestFocus();
@@ -110,6 +141,10 @@ public final class SegmentedControl<T> extends HBox {
         }
         group.selectedToggleProperty().addListener((obs, was, is) -> {
             if (is == null) {
+                if (clearing) {
+                    value.set(null);
+                    return;
+                }
                 // A click on the selected segment would clear the group: keep it selected.
                 if (was != null) {
                     was.setSelected(true);
@@ -118,9 +153,25 @@ public final class SegmentedControl<T> extends HBox {
             }
             value.set(values.get(segments.indexOf((ToggleButton) is)));
         });
-        if (!segments.isEmpty()) {
+        if (!segments.isEmpty() && !mayBeUnanswered) {
             segments.getFirst().setSelected(true);
             value.set(values.getFirst());
+        }
+    }
+
+    /**
+     * Takes the selection away, on a control made by {@link #unanswered}; any other control
+     * always has a segment selected, and is left as it is.
+     */
+    public void clear() {
+        if (!mayBeUnanswered || group.getSelectedToggle() == null) {
+            return;
+        }
+        clearing = true;
+        try {
+            group.selectToggle(null);
+        } finally {
+            clearing = false;
         }
     }
 
@@ -168,7 +219,7 @@ public final class SegmentedControl<T> extends HBox {
         return this;
     }
 
-    /** @return the selected value, never null once built */
+    /** @return the selected value, never null once built, but for a control made by {@link #unanswered} with nothing chosen */
     public ReadOnlyObjectProperty<T> valueProperty() {
         return value.getReadOnlyProperty();
     }
