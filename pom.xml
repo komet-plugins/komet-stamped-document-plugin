@@ -306,6 +306,18 @@
             <artifactId>executor-provider</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- The reasoner, for the test of a run beside a document kept only in the knowledge
+             base. The ELK reasoner is found through ServiceLoader. -->
+        <dependency>
+            <groupId>dev.ikm.tinkar</groupId>
+            <artifactId>reasoner-service</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>dev.ikm.tinkar</groupId>
+            <artifactId>reasoner-elk-snomed</artifactId>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>dev.ikm.tinkar</groupId>
             <artifactId>test-logging</artifactId>
