@@ -1006,6 +1006,25 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         return onNewCard(source, journalTopic, card -> card.openAt(anchor, place));
     }
 
+    /**
+     * Shows a document on a card of its own in the journal of the card that shows another
+     * document, and has that journal's Documents tray list it. Must be called on the JavaFX
+     * application thread.
+     *
+     * @param beside   the anchor of a document a card on screen shows
+     * @param document the anchor of the document to show
+     * @return false when no card on screen shows the first document, and nothing was shown
+     */
+    static boolean showBeside(PublicId beside, PublicId document) {
+        StampedDocumentCard showing = showingDocument(beside);
+        if (showing == null || showing.journalTopic() == null) {
+            return false;
+        }
+        DocumentNavigatorTray.keptChanged(showing.fxObject(), document);
+        showAt(showing.fxObject(), showing.journalTopic(), document, DocumentPlace.top());
+        return true;
+    }
+
     private static CompletableFuture<DocumentLanding> onNewCard(Object source, UUID journalTopic,
                                                                  java.util.function.Function<StampedDocumentCard, CompletableFuture<DocumentLanding>> open) {
         CompletableFuture<DocumentLanding> landed = new CompletableFuture<>();

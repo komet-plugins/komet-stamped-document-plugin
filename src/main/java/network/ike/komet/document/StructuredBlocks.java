@@ -31,6 +31,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.ServiceLoader;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -201,6 +202,117 @@ public final class StructuredBlocks {
             return Optional.empty();
         }
         return GitDocumentMaterializer.load(PrimitiveData.publicId(element.referencedComponentNid()), true);
+    }
+
+    /**
+     * The document of a public id, as the store contains it with pending edits. The id is the one a
+     * document's header names by {@code :document-id:} and the one a document made in this
+     * knowledge base has, by which an include names a document as {@code k:uuid=…}
+     * ({@link IncludeResolver#identity(String)}). A block of one document names another document
+     * it works with the same way, so the two keep each other when either is renamed or moved.
+     *
+     * @param identity the document's public id
+     * @return the document; empty when the store contains no document of that id, and for one in the Trash
+     */
+    public static Optional<StoredDocument> documentOf(UUID identity) {
+        return DocumentIdentity.found(identity).filter(found -> found.absent().isEmpty())
+                .flatMap(found -> GitDocumentMaterializer.load(found.anchor(), true));
+    }
+
+    /**
+     * The public id other documents name a document by ({@link #documentOf(UUID)}).
+     *
+     * @param anchor the document's anchor
+     * @return its public id; empty for a file with no {@code :document-id:}, which is known by its
+     *         folder and path, and for an anchor the store does not contain
+     */
+    public static Optional<UUID> identityOf(PublicId anchor) {
+        try {
+            UUID identity = MoveToFile.identity(anchor);
+            return PublicId.equals(DocumentIdentity.rootOf(VertexMaterializer.keptHereKey(identity)), anchor)
+                    ? Optional.of(identity) : Optional.empty();
+        } catch (RuntimeException unread) {
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * A document's title, as a chooser of documents names it.
+     *
+     * @param anchor the document's anchor
+     * @return its title, or the name it is otherwise known by
+     */
+    public static String titleOf(PublicId anchor) {
+        return KeptHereDocuments.title(anchor);
+    }
+
+    /**
+     * A title that no document kept only in this knowledge base has: the title given, or the
+     * title with the first number from 2 that makes it one, as "Answers to Complications 2". It
+     * reads the knowledge base, so it is not called on the JavaFX application thread.
+     *
+     * @param title the title wanted
+     * @return the title to give a new document
+     */
+    public static String titleNotInUse(String title) {
+        java.util.Set<String> used = new java.util.HashSet<>();
+        KeptHereDocuments.list().forEach(kept -> used.add(kept.title().strip().toLowerCase(java.util.Locale.ROOT)));
+        String wanted = title.strip();
+        if (!used.contains(wanted.toLowerCase(java.util.Locale.ROOT))) {
+            return wanted;
+        }
+        int number = 2;
+        while (used.contains((wanted + " " + number).toLowerCase(java.util.Locale.ROOT))) {
+            number++;
+        }
+        return wanted + " " + number;
+    }
+
+    /**
+     * Makes a document kept only in this knowledge base that contains its title and one listing
+     * block, and saves it: how a block of one document starts a document that works with it, such
+     * as a set of answers to a questionnaire, whose block names the first document by its public
+     * id ({@link #identityOf(PublicId)}). It writes to the knowledge base, so it is not called on
+     * the JavaFX application thread.
+     *
+     * @param title   the new document's title
+     * @param listing the block's text, its attribute line and fences included
+     * @param view    the view the block is added under
+     * @param edit    whose document it is
+     * @return the new document's anchor
+     * @throws IllegalStateException with the reason as a sentence: in a knowledge base kept only
+     *                               in memory, with no title, or when the text is not one listing block
+     */
+    public static PublicId newDocumentWith(String title, String listing, dev.ikm.tinkar.coordinate.view.calculator.ViewCalculator view,
+                                           dev.ikm.tinkar.coordinate.edit.EditCoordinate edit) {
+        return newDocumentWith(title, listing, view, edit, PrimitiveData.get().memoryOnly());
+    }
+
+    /** As {@link #newDocumentWith(String, String, dev.ikm.tinkar.coordinate.view.calculator.ViewCalculator, dev.ikm.tinkar.coordinate.edit.EditCoordinate)}, with whether the knowledge base is kept only in memory given. */
+    static PublicId newDocumentWith(String title, String listing, dev.ikm.tinkar.coordinate.view.calculator.ViewCalculator view,
+                                    dev.ikm.tinkar.coordinate.edit.EditCoordinate edit, boolean memoryOnly) {
+        KeptHereDocuments.Made made = KeptHereDocuments.newDocument(title, edit, memoryOnly);
+        long root = GitDocumentMaterializer.load(made.anchor(), true).orElseThrow().root().nid();
+        dev.ikm.komet.actions.KometActionResult added = new AddDocumentBlock()
+                .perform(AddDocumentBlock.input(root, Block.Kind.LISTING, listing), view, edit);
+        if (!added.completed()) {
+            throw new IllegalStateException(made.title() + " was made with its title alone: " + added.message());
+        }
+        DocumentFiles.saveHere(made.anchor());
+        return made.anchor();
+    }
+
+    /**
+     * Shows a document on a card of its own in the journal of the card that shows another
+     * document, in the Reading view, so the two stand side by side; a document that a card
+     * already shows is brought into view there. Called on the JavaFX application thread.
+     *
+     * @param beside   the anchor of a document a card shows
+     * @param document the anchor of the document to show
+     * @return false when no card on screen shows the first document, and nothing was shown
+     */
+    public static boolean showBeside(PublicId beside, PublicId document) {
+        return StampedDocumentCard.showBeside(beside, document);
     }
 
     /**

@@ -148,6 +148,41 @@ class KeptHereDocumentsIT {
     }
 
     @Test
+    void aDocumentStartedWithOneBlockIsSavedAndFoundByItsPublicId() {
+        String listing = "[questionnaire-answers, id=complications-answers]\n----\nquestionnaire: \"Complications\" block=complications\n----\n";
+
+        PublicId anchor = StructuredBlocks.newDocumentWith("Answers to Complications", listing, Calculators.View.Default(), edit, false);
+
+        assertEquals(List.of("= Answers to Complications", "", "[questionnaire-answers, id=complications-answers]", "----",
+                "questionnaire: \"Complications\" block=complications", "----"), texts(anchor));
+        assertTrue(DocumentEditor.pending(anchor).isEmpty(), "saved: no edit is pending");
+        assertTrue(SharedDocuments.keptHereOnly(anchor));
+        // another document names it by its public id, and finds it by that
+        UUID identity = StructuredBlocks.identityOf(anchor).orElseThrow();
+        assertEquals(anchor, StructuredBlocks.documentOf(identity).orElseThrow().anchor());
+        assertEquals("Answers to Complications", StructuredBlocks.titleOf(anchor));
+        GitDocumentMaterializer.StoredDocument stored = StructuredBlocks.documentOf(identity).orElseThrow();
+        assertEquals(1, stored.blocks().values().stream().filter(block -> block.kind() == Block.Kind.LISTING).count());
+
+        // a second document of that title is told from the first by a number
+        assertEquals("Answers to Complications 2", StructuredBlocks.titleNotInUse("Answers to Complications"));
+        assertEquals("Answers to Something Else", StructuredBlocks.titleNotInUse(" Answers to Something Else "));
+        StructuredBlocks.newDocumentWith("answers to complications 2", listing, Calculators.View.Default(), edit, false);
+        assertEquals("Answers to Complications 3", StructuredBlocks.titleNotInUse("Answers to Complications"));
+
+        assertThrows(KeptHereDocuments.Refused.class,
+                () -> StructuredBlocks.newDocumentWith("Answers to Complications", listing, Calculators.View.Default(), edit, true),
+                "a knowledge base kept only in memory keeps no document");
+        IllegalStateException refused = assertThrows(IllegalStateException.class,
+                () -> StructuredBlocks.newDocumentWith("Not one block", "one paragraph\n\nand another\n", Calculators.View.Default(), edit, false));
+        assertTrue(refused.getMessage().startsWith("Not one block was made with its title alone: "), refused.getMessage());
+
+        // a document in the Trash is not found by its public id
+        SharedDocuments.delete(List.of(anchor), "Ada");
+        assertEquals(java.util.Optional.empty(), StructuredBlocks.documentOf(identity));
+    }
+
+    @Test
     void aCopyKeepsEachLinesAuthorAndDateAndLeavesItsDocumentAsItIs() throws Exception {
         Path dir = repository("copied");
         Path file = dir.resolve("topics").resolve("note.adoc");
