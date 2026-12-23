@@ -85,7 +85,7 @@
         <ike-starter-set.version>1-SNAPSHOT</ike-starter-set.version>
         <!-- Using Komet, the IKE user guide's book the help search is tested on; the card's help topic is
              in it (IKE-Network/ike-issues#1472). -->
-        <ike-user-guide.version>3</ike-user-guide.version>
+        <ike-user-guide.version>4</ike-user-guide.version>
         <!-- komet-bom does not manage the gRPC plugin; the property lets a release retarget it. -->
         <komet-grpc-plugin.version>6-SNAPSHOT</komet-grpc-plugin.version>
         <test.excludedGroups>external</test.excludedGroups>
