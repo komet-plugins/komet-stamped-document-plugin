@@ -23,6 +23,7 @@ import dev.ikm.komet.actions.KometActionInput;
 import dev.ikm.komet.actions.KometActionResult;
 import dev.ikm.komet.actions.KometActions;
 import dev.ikm.komet.terms.KometConcept;
+import dev.ikm.komet.terms.KometPattern;
 import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.common.id.PublicIds;
 import dev.ikm.tinkar.common.service.PrimitiveData;
@@ -34,8 +35,6 @@ import dev.ikm.tinkar.entity.SemanticEntity;
 import dev.ikm.tinkar.entity.SemanticEntityVersion;
 import dev.ikm.tinkar.entity.load.LoadEntitiesFromProtobufFile;
 import dev.ikm.tinkar.terms.EntityProxy;
-import network.ike.foundation.ike.bindings.IkeConcept;
-import network.ike.foundation.ike.bindings.IkePattern;
 import network.ike.komet.document.HeadlessFx;
 import org.eclipse.collections.api.factory.Lists;
 import org.junit.jupiter.api.AfterAll;
@@ -427,7 +426,7 @@ class DocumentEditingIT {
         DocumentEditor.editBlock(anchor, blockStartingWith(anchor, Block.Kind.PARAGRAPH, "Another paragraph."),
                 "Another paragraph, the assistant's.\n", assistant());
 
-        assertEquals(Set.of(IkeConcept.KOMET_ASSISTANT.nid()), DocumentEditor.pendingAuthors(anchor));
+        assertEquals(Set.of(KometConcept.KOMET_ASSISTANT.nid()), DocumentEditor.pendingAuthors(anchor));
         assertTrue(DocumentEditor.assistantsOwn(anchor), "the assistant alone wrote the edit");
         GitDocumentExporter.Exported pending = GitDocumentExporter.export(anchor, true).orElseThrow();
         GitDocumentExporter.writeTo(pending, dir);
@@ -471,7 +470,7 @@ class DocumentEditingIT {
             DocumentEditor.editBlock(anchor, blockStartingWith(anchor, Block.Kind.PARAGRAPH, "Another paragraph."),
                     "Another paragraph, the assistant's.\n", assistant());
 
-            assertEquals(Set.of(edit.getAuthorNidForChanges(), IkeConcept.KOMET_ASSISTANT.nid()), DocumentEditor.pendingAuthors(anchor),
+            assertEquals(Set.of(edit.getAuthorNidForChanges(), KometConcept.KOMET_ASSISTANT.nid()), DocumentEditor.pendingAuthors(anchor),
                     "one pending edit, two authors");
             assertFalse(DocumentEditor.assistantsOwn(anchor), "an edit both wrote is committed as the person's (KEC, 2026-11-21)");
         } finally {
@@ -481,7 +480,7 @@ class DocumentEditingIT {
     }
 
     private EditCoordinateRecord assistant() {
-        return EditCoordinateRecord.make(IkeConcept.KOMET_ASSISTANT.nid(), edit.getDefaultModuleNid(), edit.getDefaultPathNid());
+        return EditCoordinateRecord.make(KometConcept.KOMET_ASSISTANT.nid(), edit.getDefaultModuleNid(), edit.getDefaultPathNid());
     }
 
     @Test
@@ -560,7 +559,7 @@ class DocumentEditingIT {
         assertTrue(action.perform(EditDocumentBlock.input(first, "The first line, mine.\nThe second line.\n"),
                 Calculators.View.Default(), edit).completed());
         String pending = export(anchor, true);
-        EditCoordinateRecord assistant = EditCoordinateRecord.make(IkeConcept.KOMET_ASSISTANT.nid(),
+        EditCoordinateRecord assistant = EditCoordinateRecord.make(KometConcept.KOMET_ASSISTANT.nid(),
                 edit.getDefaultModuleNid(), edit.getDefaultPathNid());
 
         KometActionResult refused = action.perform(EditDocumentBlock.input(another, "Another paragraph, the assistant's.\n"),
@@ -673,7 +672,7 @@ class DocumentEditingIT {
 
     private static SemanticEntity<SemanticEntityVersion> manifestOf(PublicId anchor) {
         long anchorNid = EntityService.get().nidForPublicId(anchor);
-        return EntityService.get().semanticsForComponentOfPattern(anchorNid, IkePattern.JOURNAL_MANIFEST_PATTERN.nid())
+        return EntityService.get().semanticsForComponentOfPattern(anchorNid, KometPattern.JOURNAL_MANIFEST_PATTERN.nid())
                 .findFirst().orElseThrow();
     }
 

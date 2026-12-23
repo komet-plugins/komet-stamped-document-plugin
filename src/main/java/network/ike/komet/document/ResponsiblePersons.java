@@ -18,6 +18,8 @@ package network.ike.komet.document;
 import design.knowledge.stamp.adoc.identity.GitIdentityAdapter;
 import design.knowledge.stamp.adoc.identity.Identity;
 import design.knowledge.stamp.adoc.model.Person;
+import dev.ikm.komet.terms.KometConcept;
+import dev.ikm.komet.terms.KometPattern;
 import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.common.id.PublicIds;
 import dev.ikm.tinkar.common.service.PrimitiveData;
@@ -30,8 +32,6 @@ import dev.ikm.tinkar.entity.transaction.StampedWriter;
 import dev.ikm.tinkar.terms.ConceptFacade;
 import dev.ikm.tinkar.terms.EntityFacade;
 import dev.ikm.tinkar.terms.State;
-import network.ike.foundation.ike.bindings.IkeConcept;
-import network.ike.foundation.ike.bindings.IkePattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -77,8 +77,8 @@ public final class ResponsiblePersons {
 
         private ConceptFacade concept() {
             return switch (this) {
-                case DIRECTED_ASSISTANT -> IkeConcept.DIRECTED_ASSISTANT;
-                case EARLIER_IDENTITY -> IkeConcept.EARLIER_IDENTITY;
+                case DIRECTED_ASSISTANT -> KometConcept.DIRECTED_ASSISTANT;
+                case EARLIER_IDENTITY -> KometConcept.EARLIER_IDENTITY;
             };
         }
     }
@@ -119,7 +119,7 @@ public final class ResponsiblePersons {
      *         record, or its reason is one this Komet does not know
      */
     public static Optional<Responsibility> of(long authorNid) {
-        if (GitStampVocabulary.entityAbsent(IkePattern.RESPONSIBLE_PERSON_PATTERN)) {
+        if (GitStampVocabulary.entityAbsent(KometPattern.RESPONSIBLE_PERSON_PATTERN)) {
             return Optional.empty();
         }
         return latest(authorNid).filter(version -> version.active()).flatMap(version -> {
@@ -137,7 +137,7 @@ public final class ResponsiblePersons {
     private static Optional<SemanticEntityVersion> latest(long authorNid) {
         SemanticEntityVersion latest = null;
         for (SemanticEntity<SemanticEntityVersion> record : EntityService.get()
-                .semanticsForComponentOfPattern(authorNid, IkePattern.RESPONSIBLE_PERSON_PATTERN.nid()).toList()) {
+                .semanticsForComponentOfPattern(authorNid, KometPattern.RESPONSIBLE_PERSON_PATTERN.nid()).toList()) {
             for (SemanticEntityVersion version : record.versions()) {
                 if (version.time() != Long.MAX_VALUE && version.time() != Long.MIN_VALUE
                         && (latest == null || version.time() > latest.time())) {
@@ -196,7 +196,7 @@ public final class ResponsiblePersons {
             return false;
         }
         ConceptFacade responsible = GitStampVocabulary.seedAuthorIfAbsent(person);
-        PublicId pattern = IkePattern.RESPONSIBLE_PERSON_PATTERN.publicId();
+        PublicId pattern = KometPattern.RESPONSIBLE_PERSON_PATTERN.publicId();
         try (StampedWriter writer = GitStampVocabulary.seedWriter()) {
             writer.semantic(PublicIds.of(UuidT5Generator.singleSemanticUuid(pattern, concept.publicId())), pattern,
                     concept.publicId(), responsible, reason.concept());
@@ -219,7 +219,7 @@ public final class ResponsiblePersons {
 
     /** Whether the open store holds the pattern and both reasons. */
     private static boolean available() {
-        return !GitStampVocabulary.entityAbsent(IkePattern.RESPONSIBLE_PERSON_PATTERN)
+        return !GitStampVocabulary.entityAbsent(KometPattern.RESPONSIBLE_PERSON_PATTERN)
                 && Stream.of(Reason.values()).noneMatch(reason -> GitStampVocabulary.entityAbsent(reason.concept()));
     }
 

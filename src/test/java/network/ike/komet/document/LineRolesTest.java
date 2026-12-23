@@ -16,8 +16,8 @@
 package network.ike.komet.document;
 
 import design.knowledge.stamp.adoc.dialect.IkeDialectParser;
+import dev.ikm.komet.terms.KometConcept;
 import dev.ikm.tinkar.terms.ConceptFacade;
-import network.ike.foundation.ike.bindings.IkeConcept;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -57,39 +57,39 @@ class LineRolesTest {
     void everyLineHasItsRoleAndItsSource() {
         List<LineRoles.Role> roles = LineRoles.of(IkeDialectParser.parse(TEXT));
         List<ConceptFacade> expected = List.of(
-                IkeConcept.COMMENT_LINE, IkeConcept.ATTRIBUTE_ENTRY_LINE, IkeConcept.BLANK_LINE,
-                IkeConcept.ANCHOR_LINE, IkeConcept.HEADING_LINE, IkeConcept.BLANK_LINE,
-                IkeConcept.HEADING_LINE, IkeConcept.BLANK_LINE,
-                IkeConcept.PROSE_LINE, IkeConcept.BLOCK_TITLE_LINE, IkeConcept.BLOCK_ATTRIBUTE_LINE,
-                IkeConcept.DELIMITER_LINE, IkeConcept.VERBATIM_LINE, IkeConcept.DELIMITER_LINE, IkeConcept.BLANK_LINE,
-                IkeConcept.ITEM_LINE, IkeConcept.ITEM_LINE, IkeConcept.BLANK_LINE, IkeConcept.ITEM_LINE, IkeConcept.BLANK_LINE,
-                IkeConcept.ASCIIDOC_INCLUDE, IkeConcept.ASCIIDOC_CONDITIONAL);
+                KometConcept.COMMENT_LINE, KometConcept.ATTRIBUTE_ENTRY_LINE, KometConcept.BLANK_LINE,
+                KometConcept.ANCHOR_LINE, KometConcept.HEADING_LINE, KometConcept.BLANK_LINE,
+                KometConcept.HEADING_LINE, KometConcept.BLANK_LINE,
+                KometConcept.PROSE_LINE, KometConcept.BLOCK_TITLE_LINE, KometConcept.BLOCK_ATTRIBUTE_LINE,
+                KometConcept.DELIMITER_LINE, KometConcept.VERBATIM_LINE, KometConcept.DELIMITER_LINE, KometConcept.BLANK_LINE,
+                KometConcept.ITEM_LINE, KometConcept.ITEM_LINE, KometConcept.BLANK_LINE, KometConcept.ITEM_LINE, KometConcept.BLANK_LINE,
+                KometConcept.ASCIIDOC_INCLUDE, KometConcept.ASCIIDOC_CONDITIONAL);
         assertEquals(expected.size(), roles.size());
         for (int i = 0; i < expected.size(); i++) {
             assertEquals(expected.get(i).publicId(), roles.get(i).meaning().publicId(), "line " + (i + 1) + ": " + roles.get(i));
         }
-        assertEquals("== One", prop(roles, 7, IkeConcept.LINE_SOURCE), "every line keeps its source");
+        assertEquals("== One", prop(roles, 7, KometConcept.LINE_SOURCE), "every line keeps its source");
     }
 
     @Test
     void theMarkupsPartsAreProperties() {
         List<LineRoles.Role> roles = LineRoles.of(IkeDialectParser.parse(TEXT));
-        assertEquals("topic-id", prop(roles, 2, IkeConcept.ASCIIDOC_ATTRIBUTE_NAME));
-        assertEquals("dev-example", prop(roles, 2, IkeConcept.ATTRIBUTE_VALUE));
-        assertEquals("dev-example", prop(roles, 4, IkeConcept.ANCHOR_ID));
-        assertEquals(0, prop(roles, 5, IkeConcept.DOCUMENT_ELEMENT_LEVEL), "the document title is level 0");
-        assertEquals("The Title", prop(roles, 5, IkeConcept.DOCUMENT_ELEMENT_TITLE));
-        assertEquals(1, prop(roles, 7, IkeConcept.DOCUMENT_ELEMENT_LEVEL));
-        assertEquals("One", prop(roles, 7, IkeConcept.DOCUMENT_ELEMENT_TITLE));
-        assertEquals("A listing", prop(roles, 10, IkeConcept.DOCUMENT_ELEMENT_TITLE));
-        assertEquals("[source,yaml]", prop(roles, 11, IkeConcept.DOCUMENT_ELEMENT_PARAMETERS));
-        assertEquals("*", prop(roles, 16, IkeConcept.LIST_MARKER));
-        assertEquals(1, prop(roles, 16, IkeConcept.LIST_DEPTH));
-        assertEquals(2, prop(roles, 17, IkeConcept.LIST_DEPTH));
-        assertEquals("A term", prop(roles, 19, IkeConcept.ASCIIDOC_TERM_TEXT));
-        assertEquals("child.adoc", prop(roles, 21, IkeConcept.ASCIIDOC_REFERENCE_TARGET));
-        assertEquals("backend-pdf", prop(roles, 22, IkeConcept.ASCIIDOC_ATTRIBUTE_NAME));
-        assertEquals(true, prop(roles, 22, IkeConcept.ASCIIDOC_NEGATED));
+        assertEquals("topic-id", prop(roles, 2, KometConcept.ASCIIDOC_ATTRIBUTE_NAME));
+        assertEquals("dev-example", prop(roles, 2, KometConcept.ATTRIBUTE_VALUE));
+        assertEquals("dev-example", prop(roles, 4, KometConcept.ANCHOR_ID));
+        assertEquals(0, prop(roles, 5, KometConcept.DOCUMENT_ELEMENT_LEVEL), "the document title is level 0");
+        assertEquals("The Title", prop(roles, 5, KometConcept.DOCUMENT_ELEMENT_TITLE));
+        assertEquals(1, prop(roles, 7, KometConcept.DOCUMENT_ELEMENT_LEVEL));
+        assertEquals("One", prop(roles, 7, KometConcept.DOCUMENT_ELEMENT_TITLE));
+        assertEquals("A listing", prop(roles, 10, KometConcept.DOCUMENT_ELEMENT_TITLE));
+        assertEquals("[source,yaml]", prop(roles, 11, KometConcept.DOCUMENT_ELEMENT_PARAMETERS));
+        assertEquals("*", prop(roles, 16, KometConcept.LIST_MARKER));
+        assertEquals(1, prop(roles, 16, KometConcept.LIST_DEPTH));
+        assertEquals(2, prop(roles, 17, KometConcept.LIST_DEPTH));
+        assertEquals("A term", prop(roles, 19, KometConcept.ASCIIDOC_TERM_TEXT));
+        assertEquals("child.adoc", prop(roles, 21, KometConcept.ASCIIDOC_REFERENCE_TARGET));
+        assertEquals("backend-pdf", prop(roles, 22, KometConcept.ASCIIDOC_ATTRIBUTE_NAME));
+        assertEquals(true, prop(roles, 22, KometConcept.ASCIIDOC_NEGATED));
     }
 
     private static Object prop(List<LineRoles.Role> roles, int line, ConceptFacade key) {

@@ -15,6 +15,7 @@
  */
 package network.ike.komet.document;
 
+import dev.ikm.komet.terms.KometPattern;
 import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.common.service.PrimitiveData;
 import dev.ikm.tinkar.entity.EntityHandle;
@@ -24,7 +25,6 @@ import dev.ikm.tinkar.entity.boundary.Reach;
 import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
 import dev.ikm.tinkar.entity.scope.Scope;
 import dev.ikm.tinkar.entity.scope.ScopeOperations;
-import network.ike.foundation.ike.bindings.IkePattern;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -312,7 +312,7 @@ public final class DocumentScopes {
      * @return what was dropped and what was kept
      */
     public static Dropped dropCopies() {
-        if (GitStampVocabulary.entityAbsent(IkePattern.GIT_SOURCE_PATTERN)) {
+        if (GitStampVocabulary.entityAbsent(KometPattern.GIT_SOURCE_PATTERN)) {
             return new Dropped(0, List.of(), List.of());
         }
         Set<PublicId> stored = new LinkedHashSet<>();

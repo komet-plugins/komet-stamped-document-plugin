@@ -17,8 +17,8 @@ package network.ike.komet.document;
 
 import design.knowledge.stamp.adoc.dialect.Block;
 import design.knowledge.stamp.adoc.dialect.Reference;
-import network.ike.foundation.ike.bindings.IkeConcept;
-import network.ike.foundation.ike.bindings.IkePattern;
+import dev.ikm.komet.terms.KometConcept;
+import dev.ikm.komet.terms.KometPattern;
 import org.junit.jupiter.api.Test;
 
 import java.util.UUID;
@@ -29,24 +29,24 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 
 /**
  * The AsciiDoc model terms are the IKE starter set's own: the identities here must equal the
- * ones the set's generated bindings carry ({@code IkeTerms}, built from {@code AsciiDocModelSet}
+ * ones the set's generated bindings carry ({@code KometConcept} and {@code KometPattern}, built from {@code AsciiDocModelSet}
  * on 2026-10-14), so a store carrying the set and a store this plugin seeds hold one component.
  */
 class AsciiDocModelTermsTest {
 
     @Test
     void identitiesMatchTheGeneratedStarterSetBindings() {
-        assertEquals(UUID.fromString("42f72861-a1d4-5735-aaa1-8b82b8fdeedf"), uuid(IkePattern.ASCIIDOC_DOCUMENT_ATTRIBUTES_PATTERN), "ASCIIDOC_DOCUMENT_ATTRIBUTES_PATTERN");
-        assertEquals(UUID.fromString("7b6d88f3-a1b6-53c7-93fd-5d986e0b526e"), uuid(IkeConcept.ASCIIDOC_LITERAL_BLOCK), "ASCIIDOC_LITERAL_BLOCK");
-        assertEquals(UUID.fromString("bc226198-6325-5ca0-8ce6-1fa99370c49a"), uuid(IkePattern.ASCIIDOC_CROSS_REFERENCE_PATTERN), "ASCIIDOC_CROSS_REFERENCE_PATTERN");
-        assertEquals(UUID.fromString("ef541de8-c2bd-5140-a185-62d96653fc8b"), uuid(IkeConcept.ASCIIDOC_REFERENCED_ENTRY), "ASCIIDOC_REFERENCED_ENTRY");
+        assertEquals(UUID.fromString("42f72861-a1d4-5735-aaa1-8b82b8fdeedf"), uuid(KometPattern.ASCIIDOC_DOCUMENT_ATTRIBUTES_PATTERN), "ASCIIDOC_DOCUMENT_ATTRIBUTES_PATTERN");
+        assertEquals(UUID.fromString("7b6d88f3-a1b6-53c7-93fd-5d986e0b526e"), uuid(KometConcept.ASCIIDOC_LITERAL_BLOCK), "ASCIIDOC_LITERAL_BLOCK");
+        assertEquals(UUID.fromString("bc226198-6325-5ca0-8ce6-1fa99370c49a"), uuid(KometPattern.ASCIIDOC_CROSS_REFERENCE_PATTERN), "ASCIIDOC_CROSS_REFERENCE_PATTERN");
+        assertEquals(UUID.fromString("ef541de8-c2bd-5140-a185-62d96653fc8b"), uuid(KometConcept.ASCIIDOC_REFERENCED_ENTRY), "ASCIIDOC_REFERENCED_ENTRY");
     }
 
     @Test
     void sharedKindsComeFromTheBlockModelDocumentsAndJournalsShare() {
-        assertSame(IkeConcept.DOCUMENT_PARAGRAPH, AsciiDocModelTerms.kind(Block.Kind.PARAGRAPH));
-        assertSame(IkeConcept.DOCUMENT_QUOTATION, AsciiDocModelTerms.kind(Block.Kind.QUOTE));
-        assertSame(IkeConcept.ASCIIDOC_SIDEBAR_BLOCK, AsciiDocModelTerms.kind(Block.Kind.SIDEBAR));
+        assertSame(KometConcept.DOCUMENT_PARAGRAPH, AsciiDocModelTerms.kind(Block.Kind.PARAGRAPH));
+        assertSame(KometConcept.DOCUMENT_QUOTATION, AsciiDocModelTerms.kind(Block.Kind.QUOTE));
+        assertSame(KometConcept.ASCIIDOC_SIDEBAR_BLOCK, AsciiDocModelTerms.kind(Block.Kind.SIDEBAR));
     }
 
     @Test
@@ -58,7 +58,7 @@ class AsciiDocModelTermsTest {
         for (Reference.Kind kind : Reference.Kind.values()) {
             assertNotNull(AsciiDocModelTerms.referencePattern(kind), kind.name());
         }
-        assertSame(IkeConcept.ASCIIDOC_DOCUMENT, AsciiDocModelTerms.kind(Block.Kind.DOCUMENT), "the document kind is the set's AsciiDoc document");
+        assertSame(KometConcept.ASCIIDOC_DOCUMENT, AsciiDocModelTerms.kind(Block.Kind.DOCUMENT), "the document kind is the set's AsciiDoc document");
     }
 
     @Test
@@ -66,7 +66,7 @@ class AsciiDocModelTermsTest {
         Reference citation = new Reference(Reference.Kind.CITATION, 4, 0, "aho1977", "", "<<aho1977>>");
         Object[] fields = AsciiDocModelTerms.referenceFields(citation, null);
         assertEquals("aho1977", fields[0]);
-        assertSame(IkeConcept.ASCIIDOC_REFERENCED_ENTRY, fields[1]);
+        assertSame(KometConcept.ASCIIDOC_REFERENCED_ENTRY, fields[1]);
         Reference conditional = new Reference(Reference.Kind.CONDITIONAL, 9, 0, "env-site", "negated", "ifndef::env-site[]");
         assertEquals(Boolean.TRUE, AsciiDocModelTerms.referenceFields(conditional, null)[1]);
     }

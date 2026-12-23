@@ -15,6 +15,8 @@
  */
 package network.ike.komet.document.surface;
 
+import dev.ikm.komet.terms.KometConcept;
+import dev.ikm.komet.terms.KometPattern;
 import dev.ikm.tinkar.common.id.LongIdList;
 import dev.ikm.tinkar.common.id.LongIds;
 import dev.ikm.tinkar.common.id.PublicId;
@@ -34,8 +36,6 @@ import dev.ikm.tinkar.terms.EntityProxy.Concept;
 import dev.ikm.tinkar.terms.EntityProxy.Semantic;
 import dev.ikm.tinkar.terms.KernelConcept;
 import dev.ikm.tinkar.terms.State;
-import network.ike.foundation.ike.bindings.IkeConcept;
-import network.ike.foundation.ike.bindings.IkePattern;
 import dev.ikm.tinkar.common.id.LongIds;
 import dev.ikm.tinkar.entity.graph.EntityVertex;
 import network.ike.komet.document.VertexMaterializer;
@@ -71,8 +71,8 @@ import java.util.function.Supplier;
  * block of a conversation as its subject, the same way it takes a block of a document.
  *
  * <p>Turn attribution is the STAMP author dimension: a user turn's lines and blocks stamp with the
- * view's edit-coordinate author, an assistant turn's with {@link IkeConcept#KOMET_ASSISTANT}.
- * All instance data stamps under {@link IkeConcept#CONVERSATION_JOURNAL_MODULE}, so journals
+ * view's edit-coordinate author, an assistant turn's with {@link KometConcept#KOMET_ASSISTANT}.
+ * All instance data stamps under {@link KometConcept#CONVERSATION_JOURNAL_MODULE}, so journals
  * are filterable by the module dimension. A journal block's identity is given when its turn is
  * written: random for lines and blocks, and derived from the anchor for the root block.
  *
@@ -142,7 +142,7 @@ public final class JournalStore {
         }
         SemanticEntityVersion head = rawHead(EntityHandle.get(EntityService.get().nidForPublicId(anchor)).expectSemantic());
         return head != null && head.fieldValues().get(0) instanceof EntityVertex root
-                && root.getMeaningNid() == IkeConcept.CONVERSATION_JOURNAL.nid();
+                && root.getMeaningNid() == KometConcept.CONVERSATION_JOURNAL.nid();
     }
 
     // ── Append ───────────────────────────────────────────────────────────
@@ -151,9 +151,9 @@ public final class JournalStore {
      * Persists one completed exchange: mints the journal anchor if needed (idempotently, at
      * {@code anchor} when non-null, else at a new random id), writes the user turn (author = the
      * edit coordinate's author) and the assistant turn (author =
-     * {@link IkeConcept#KOMET_ASSISTANT}) as lines and blocks, appends their lines to a new
+     * {@link KometConcept#KOMET_ASSISTANT}) as lines and blocks, appends their lines to a new
      * version of the journal manifest and their turn blocks to a new version of the root block. All
-     * instance data stamps under {@link IkeConcept#CONVERSATION_JOURNAL_MODULE}. Call off the
+     * instance data stamps under {@link KometConcept#CONVERSATION_JOURNAL_MODULE}. Call off the
      * FX thread, only after the exchange succeeded.
      *
      * @param anchor            the conversation's journal anchor, or {@code null} on first append
@@ -192,7 +192,7 @@ public final class JournalStore {
         List<SemanticEntity<SemanticEntityVersion>> manifests = anchorNew ? List.of()
                 : EntityService.get().semanticsForComponentOfPattern(
                         EntityService.get().nidForPublicId(anchorId),
-                        IkePattern.JOURNAL_MANIFEST_PATTERN.nid()).toList();
+                        KometPattern.JOURNAL_MANIFEST_PATTERN.nid()).toList();
         if (!manifests.isEmpty()) {
             if (manifests.size() > 1) {
                 LOG.warn("Journal anchor {} carries {} manifests; appending to the first",
@@ -230,7 +230,7 @@ public final class JournalStore {
         // even across same-millisecond exchanges. Closing the writer unfinished cancels both stamps,
         // so a partial append leaves no durable orphans.
         try (StampedWriter writer = StampedWriter.open("conversation-journal-append", State.ACTIVE, userTime,
-                userAuthor(), IkeConcept.CONVERSATION_JOURNAL_MODULE, KernelConcept.DEVELOPMENT_PATH)) {
+                userAuthor(), KometConcept.CONVERSATION_JOURNAL_MODULE, KernelConcept.DEVELOPMENT_PATH)) {
             if (anchorNew) {
                 writer.concept(anchorConcept.publicId());
                 writer.fullyQualifiedName(anchorConcept.publicId(), name);
@@ -241,20 +241,20 @@ public final class JournalStore {
             }
             long userTurn = writeTurn(writer, anchorConcept, userMarkdown, lines);
 
-            writer.restamp(State.ACTIVE, assistantTime, IkeConcept.KOMET_ASSISTANT,
-                    IkeConcept.CONVERSATION_JOURNAL_MODULE, KernelConcept.DEVELOPMENT_PATH);
+            writer.restamp(State.ACTIVE, assistantTime, KometConcept.KOMET_ASSISTANT,
+                    KometConcept.CONVERSATION_JOURNAL_MODULE, KernelConcept.DEVELOPMENT_PATH);
             long assistantTurn = writeTurn(writer, anchorConcept, assistantMarkdown, lines);
 
             // Manifest and root: a new version of each, at the assistant's stamp, in the same
             // writer, so a crash cannot leave a second manifest or a turn outside the root.
             LongIdList newLines = LongIds.list.of(lines.stream().mapToLong(Long::longValue).toArray());
-            writer.semantic(manifest, IkePattern.JOURNAL_MANIFEST_PATTERN.publicId(), anchorConcept.publicId(), newLines);
+            writer.semantic(manifest, KometPattern.JOURNAL_MANIFEST_PATTERN.publicId(), anchorConcept.publicId(), newLines);
             long[] turns = new long[priorTurns.size() + 2];
             System.arraycopy(priorTurns.toArray(), 0, turns, 0, priorTurns.size());
             turns[turns.length - 2] = userTurn;
             turns[turns.length - 1] = assistantTurn;
-            writer.semantic(root, IkePattern.DOCUMENT_BLOCK_PATTERN.publicId(), anchorConcept.publicId(),
-                    IkeConcept.CONVERSATION_JOURNAL, 0, name, "", LongIds.list.of(turns));
+            writer.semantic(root, KometPattern.DOCUMENT_BLOCK_PATTERN.publicId(), anchorConcept.publicId(),
+                    KometConcept.CONVERSATION_JOURNAL, 0, name, "", LongIds.list.of(turns));
 
             writer.commit();
             LOG.info("Appended exchange to journal {} ({} turns, {} lines)",
@@ -281,9 +281,9 @@ public final class JournalStore {
     /**
      * Appends an exchange to a journal stored as semantic vertices (IKE-Network/ike-issues#1313).
      * The journal is instance data: its own pattern, derived from the Document vertex template and
-     * named for the conversation, is written under {@link IkeConcept#CONVERSATION_JOURNAL_MODULE},
+     * named for the conversation, is written under {@link KometConcept#CONVERSATION_JOURNAL_MODULE},
      * a kind of Instance module, and so is every vertex. The anchor is the root vertex, of meaning
-     * {@link IkeConcept#CONVERSATION_JOURNAL}, whose Members are the turns; a turn's Members are its
+     * {@link KometConcept#CONVERSATION_JOURNAL}, whose Members are the turns; a turn's Members are its
      * blocks and its blank lines, a block's its lines and child blocks, as {@link MarkdownStructure}
      * splits them; every line is a line vertex whose Line source is the line as written. Every vertex
      * references the root, the root its pattern. An append writes the new turns and a new version of
@@ -307,26 +307,26 @@ public final class JournalStore {
         long userTime = nextStampTime();
         long assistantTime = nextStampTime();
         try (StampedWriter writer = StampedWriter.open("conversation-journal-append", State.ACTIVE, userTime,
-                userAuthor(), IkeConcept.CONVERSATION_JOURNAL_MODULE, KernelConcept.DEVELOPMENT_PATH)) {
+                userAuthor(), KometConcept.CONVERSATION_JOURNAL_MODULE, KernelConcept.DEVELOPMENT_PATH)) {
             if (journalNew) {
-                writer.pattern(patternId, IkeConcept.DOCUMENT_VERTEX, IkeConcept.DOCUMENT_STRUCTURE,
-                        StampedWriter.field(IkeConcept.DOCUMENT_VERTEX_VALUE, IkeConcept.DOCUMENT_STRUCTURE, KernelConcept.VERTEX_FIELD));
+                writer.pattern(patternId, KometConcept.DOCUMENT_VERTEX, KometConcept.DOCUMENT_STRUCTURE,
+                        StampedWriter.field(KometConcept.DOCUMENT_VERTEX_VALUE, KometConcept.DOCUMENT_STRUCTURE, KernelConcept.VERTEX_FIELD));
                 writer.fullyQualifiedName(patternId, name);
                 EntityService.get().nidForSemantic(patternId, anchorId);   // the root's nid, so its members can reference it
             }
             long userTurn = writeTurnVertices(writer, patternId, anchorId, userMarkdown);
-            writer.restamp(State.ACTIVE, assistantTime, IkeConcept.KOMET_ASSISTANT,
-                    IkeConcept.CONVERSATION_JOURNAL_MODULE, KernelConcept.DEVELOPMENT_PATH);
+            writer.restamp(State.ACTIVE, assistantTime, KometConcept.KOMET_ASSISTANT,
+                    KometConcept.CONVERSATION_JOURNAL_MODULE, KernelConcept.DEVELOPMENT_PATH);
             long assistantTurn = writeTurnVertices(writer, patternId, anchorId, assistantMarkdown);
 
             long[] turns = java.util.Arrays.copyOf(priorTurns, priorTurns.length + 2);
             turns[turns.length - 2] = userTurn;
             turns[turns.length - 1] = assistantTurn;
             Map<ConceptFacade, Object> properties = new LinkedHashMap<>();
-            properties.put(IkeConcept.DOCUMENT_ELEMENT_TITLE, name);
-            properties.put(IkeConcept.DOCUMENT_ELEMENT_MEMBERS, LongIds.list.of(turns));
+            properties.put(KometConcept.DOCUMENT_ELEMENT_TITLE, name);
+            properties.put(KometConcept.DOCUMENT_ELEMENT_MEMBERS, LongIds.list.of(turns));
             writer.semantic(anchorId, patternId, patternId,
-                    VertexMaterializer.value(anchorId.asUuidArray()[0], IkeConcept.CONVERSATION_JOURNAL, properties));
+                    VertexMaterializer.value(anchorId.asUuidArray()[0], KometConcept.CONVERSATION_JOURNAL, properties));
             writer.commit();
             LOG.info("Appended exchange to vertex journal {} ({} turns)", anchorId.idString(), turns.length);
             return anchorId;
@@ -350,7 +350,7 @@ public final class JournalStore {
                 case Line line -> {
                     String text = lines.get(line.index());
                     Map<ConceptFacade, Object> properties = new LinkedHashMap<>();
-                    properties.put(IkeConcept.LINE_SOURCE, text);
+                    properties.put(KometConcept.LINE_SOURCE, text);
                     ConceptFacade meaning = lineMeaning(element, position, text, properties);
                     PublicId id = PublicIds.newRandom();
                     lineNids[line.index()] = writer.semantic(id, patternId, root,
@@ -372,15 +372,15 @@ public final class JournalStore {
         }
         Map<ConceptFacade, Object> properties = new LinkedHashMap<>();
         if (element.level() != 0) {
-            properties.put(IkeConcept.DOCUMENT_ELEMENT_LEVEL, element.level());
+            properties.put(KometConcept.DOCUMENT_ELEMENT_LEVEL, element.level());
         }
         if (!element.title().isEmpty()) {
-            properties.put(IkeConcept.DOCUMENT_ELEMENT_TITLE, element.title());
+            properties.put(KometConcept.DOCUMENT_ELEMENT_TITLE, element.title());
         }
         if (!element.parameters().isEmpty()) {
-            properties.put(IkeConcept.DOCUMENT_ELEMENT_PARAMETERS, element.parameters());
+            properties.put(KometConcept.DOCUMENT_ELEMENT_PARAMETERS, element.parameters());
         }
-        properties.put(IkeConcept.DOCUMENT_ELEMENT_MEMBERS, LongIds.list.of(members));
+        properties.put(KometConcept.DOCUMENT_ELEMENT_MEMBERS, LongIds.list.of(members));
         PublicId id = PublicIds.newRandom();
         return writer.semantic(id, patternId, root, VertexMaterializer.value(id.asUuidArray()[0], element.kind(), properties));
     }
@@ -395,20 +395,20 @@ public final class JournalStore {
      */
     private static ConceptFacade lineMeaning(Element owner, int position, String text, Map<ConceptFacade, Object> properties) {
         if (text.isBlank()) {
-            return IkeConcept.BLANK_LINE;
+            return KometConcept.BLANK_LINE;
         }
         long kind = owner.kind().nid();
-        if (kind == IkeConcept.DOCUMENT_SECTION.nid() && position == 0) {
-            properties.put(IkeConcept.DOCUMENT_ELEMENT_TITLE, owner.title());
-            return IkeConcept.HEADING_LINE;
+        if (kind == KometConcept.DOCUMENT_SECTION.nid() && position == 0) {
+            properties.put(KometConcept.DOCUMENT_ELEMENT_TITLE, owner.title());
+            return KometConcept.HEADING_LINE;
         }
-        if (kind == IkeConcept.DOCUMENT_LISTING.nid()) {
-            return FENCE.matcher(text).matches() ? IkeConcept.DELIMITER_LINE : IkeConcept.VERBATIM_LINE;
+        if (kind == KometConcept.DOCUMENT_LISTING.nid()) {
+            return FENCE.matcher(text).matches() ? KometConcept.DELIMITER_LINE : KometConcept.VERBATIM_LINE;
         }
-        if (kind == IkeConcept.DOCUMENT_LIST_ITEM.nid() && ITEM.matcher(text).matches()) {
-            return IkeConcept.ITEM_LINE;
+        if (kind == KometConcept.DOCUMENT_LIST_ITEM.nid() && ITEM.matcher(text).matches()) {
+            return KometConcept.ITEM_LINE;
         }
-        return IkeConcept.PROSE_LINE;
+        return KometConcept.PROSE_LINE;
     }
 
     /**
@@ -426,7 +426,7 @@ public final class JournalStore {
         long[] lineNids = new long[turn.lines().size()];
         for (int i = 0; i < lineNids.length; i++) {
             lineNids[i] = writer.semantic(Semantic.make(PublicIds.newRandom()),
-                    IkePattern.PROSE_ELEMENT_PATTERN.publicId(), anchor.publicId(), turn.lines().get(i));
+                    KometPattern.PROSE_ELEMENT_PATTERN.publicId(), anchor.publicId(), turn.lines().get(i));
             manifest.add(lineNids[i]);
         }
         return writeElement(writer, anchor, turn.turn(), lineNids);
@@ -441,7 +441,7 @@ public final class JournalStore {
                 case Child child -> writeElement(writer, anchor, child.element(), lineNids);
             };
         }
-        return writer.semantic(Semantic.make(PublicIds.newRandom()), IkePattern.DOCUMENT_BLOCK_PATTERN.publicId(), anchor.publicId(),
+        return writer.semantic(Semantic.make(PublicIds.newRandom()), KometPattern.DOCUMENT_BLOCK_PATTERN.publicId(), anchor.publicId(),
                 element.kind(), element.level(), element.title(), element.parameters(), LongIds.list.of(members));
     }
 
@@ -481,7 +481,7 @@ public final class JournalStore {
      * the turn block version's STAMP.
      *
      * @param markdown          the turn's Markdown source
-     * @param assistantAuthored {@code true} when the turn's author is {@link IkeConcept#KOMET_ASSISTANT}
+     * @param assistantAuthored {@code true} when the turn's author is {@link KometConcept#KOMET_ASSISTANT}
      * @param time              the turn's STAMP time, in epoch milliseconds; 0 when not known
      */
     public record TurnRecord(String markdown, boolean assistantAuthored, long time) {
@@ -507,7 +507,7 @@ public final class JournalStore {
      */
     public Optional<List<TurnRecord>> load(PublicId anchor) {
         if (anchor == null || !PrimitiveData.get().hasPublicId(anchor)
-                || DocumentVocabulary.entityAbsent(IkePattern.DOCUMENT_BLOCK_PATTERN)) {
+                || DocumentVocabulary.entityAbsent(KometPattern.DOCUMENT_BLOCK_PATTERN)) {
             // Unknown anchor, or a store built from a starter set without the block model.
             return Optional.empty();
         }
@@ -530,8 +530,8 @@ public final class JournalStore {
             return Optional.empty();
         }
         LongIdList turnNids = (LongIdList) rootVersion.get().fieldValues().get(4);
-        long assistantNid = IkeConcept.KOMET_ASSISTANT.nid();
-        long proseNid = IkePattern.PROSE_ELEMENT_PATTERN.nid();
+        long assistantNid = KometConcept.KOMET_ASSISTANT.nid();
+        long proseNid = KometPattern.PROSE_ELEMENT_PATTERN.nid();
         List<TurnRecord> turns = new ArrayList<>(turnNids.size());
         for (long turnNid : turnNids.toArray()) {
             Latest<SemanticEntityVersion> turn = stamps.latestSemanticVersion(turnNid);
@@ -561,7 +561,7 @@ public final class JournalStore {
             }
             List<String> lines = new ArrayList<>();
             appendVertexLines(stamps, turnVertex, lines);
-            turns.add(new TurnRecord(String.join("\n", lines), turn.get().authorNid() == IkeConcept.KOMET_ASSISTANT.nid(), turn.get().time()));
+            turns.add(new TurnRecord(String.join("\n", lines), turn.get().authorNid() == KometConcept.KOMET_ASSISTANT.nid(), turn.get().time()));
         }
         return turns;
     }
@@ -573,7 +573,7 @@ public final class JournalStore {
                 LOG.warn("Journal member {} has no version on the current coordinate; skipping", memberNid);
                 continue;
             }
-            Object source = vertex.properties().get(IkeConcept.LINE_SOURCE.nid());
+            Object source = vertex.properties().get(KometConcept.LINE_SOURCE.nid());
             if (source != null) {
                 lines.add(String.valueOf(source));
             } else {

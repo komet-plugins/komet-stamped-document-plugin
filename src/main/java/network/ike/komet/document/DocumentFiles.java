@@ -300,7 +300,7 @@ public final class DocumentFiles {
      * @return what was saved and what was not
      */
     public static SavedAll saveAll() {
-        if (GitStampVocabulary.entityAbsent(network.ike.foundation.ike.bindings.IkePattern.GIT_SOURCE_PATTERN)) {
+        if (GitStampVocabulary.entityAbsent(dev.ikm.komet.terms.KometPattern.GIT_SOURCE_PATTERN)) {
             return new SavedAll(0, List.of());
         }
         java.util.Set<PublicId> stored = new java.util.LinkedHashSet<>();

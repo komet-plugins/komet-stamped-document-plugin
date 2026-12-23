@@ -15,6 +15,7 @@
  */
 package network.ike.komet.document;
 
+import dev.ikm.komet.terms.KometConcept;
 import dev.ikm.tinkar.common.id.LongIdList;
 import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.coordinate.stamp.calculator.Latest;
@@ -30,7 +31,6 @@ import dev.ikm.tinkar.entity.SemanticEntity;
 import dev.ikm.tinkar.entity.SemanticEntityVersion;
 import dev.ikm.tinkar.entity.graph.EntityVertex;
 import dev.ikm.tinkar.terms.EntityFacade;
-import network.ike.foundation.ike.bindings.IkeConcept;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -160,13 +160,13 @@ public final class StoredNodeFacts {
 
     /** Where a property key sorts: the previewed text first, Members last. */
     private static long rank(long key) {
-        if (key == IkeConcept.LINE_SOURCE.nid()) {
+        if (key == KometConcept.LINE_SOURCE.nid()) {
             return 0;
         }
-        if (key == IkeConcept.DOCUMENT_ELEMENT_TITLE.nid()) {
+        if (key == KometConcept.DOCUMENT_ELEMENT_TITLE.nid()) {
             return 1;
         }
-        return key == IkeConcept.DOCUMENT_ELEMENT_MEMBERS.nid() ? 3 : 2;
+        return key == KometConcept.DOCUMENT_ELEMENT_MEMBERS.nid() ? 3 : 2;
     }
 
     /** A field value in words: a string as is, a number, a component's name, a list's size. */

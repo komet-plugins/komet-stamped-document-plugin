@@ -15,6 +15,8 @@
  */
 package network.ike.komet.document;
 
+import dev.ikm.komet.terms.KometConcept;
+import dev.ikm.komet.terms.KometPattern;
 import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.common.id.PublicIds;
 import dev.ikm.tinkar.common.service.PrimitiveData;
@@ -23,8 +25,6 @@ import dev.ikm.tinkar.entity.SemanticEntity;
 import dev.ikm.tinkar.entity.SemanticEntityVersion;
 import dev.ikm.tinkar.terms.ConceptFacade;
 import dev.ikm.tinkar.terms.PatternFacade;
-import network.ike.foundation.ike.bindings.IkeConcept;
-import network.ike.foundation.ike.bindings.IkePattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -48,10 +48,10 @@ public final class GitRepositoryTerms {
     private static final Logger LOG = LoggerFactory.getLogger(GitRepositoryTerms.class);
 
     /** A git repository a document was materialized from: the starter set's concept. */
-    public static final ConceptFacade GIT_REPOSITORY = IkeConcept.GIT_REPOSITORY;
+    public static final ConceptFacade GIT_REPOSITORY = KometConcept.GIT_REPOSITORY;
 
     /** The starter set's pattern: the remote URL, then the branch the document was read on. */
-    public static final PatternFacade GIT_REPOSITORY_PATTERN = IkePattern.GIT_REPOSITORY_PATTERN;
+    public static final PatternFacade GIT_REPOSITORY_PATTERN = KometPattern.GIT_REPOSITORY_PATTERN;
 
     private GitRepositoryTerms() { }
 

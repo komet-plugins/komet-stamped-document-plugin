@@ -17,13 +17,13 @@ package network.ike.komet.document;
 
 import design.knowledge.stamp.adoc.model.AnnotationKind;
 import design.knowledge.stamp.adoc.model.StampRecord;
+import dev.ikm.komet.terms.KometPattern;
 import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.coordinate.view.calculator.ViewCalculator;
 import dev.ikm.tinkar.entity.EntityService;
 import dev.ikm.tinkar.entity.SemanticEntity;
 import dev.ikm.tinkar.entity.SemanticEntityVersion;
 import dev.ikm.tinkar.entity.StampEntity;
-import network.ike.foundation.ike.bindings.IkePattern;
 import network.ike.komet.document.GitDocumentMaterializer.StoredAnnotation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -68,7 +68,7 @@ public record CommitSummaries(Map<Long, String> shaByStamp, Map<String, StampRec
         Map<Long, String> shas = new HashMap<>();
         long anchorNid = EntityService.get().nidForPublicId(anchor);
         for (SemanticEntity<SemanticEntityVersion> s : EntityService.get()
-                .semanticsForComponentOfPattern(anchorNid, IkePattern.GIT_SOURCE_PATTERN.nid()).toList()) {
+                .semanticsForComponentOfPattern(anchorNid, KometPattern.GIT_SOURCE_PATTERN.nid()).toList()) {
             for (SemanticEntityVersion v : s.versions()) {
                 if (!v.canceled() && v.fieldValues().size() > 1) {
                     shas.put(v.stamp().nid(), String.valueOf(v.fieldValues().get(1)));

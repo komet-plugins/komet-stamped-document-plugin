@@ -15,6 +15,8 @@
  */
 package network.ike.komet.document.surface;
 
+import dev.ikm.komet.terms.KometConcept;
+import dev.ikm.komet.terms.KometPattern;
 import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.coordinate.Calculators;
 import dev.ikm.tinkar.entity.EntityHandle;
@@ -26,8 +28,6 @@ import dev.ikm.tinkar.entity.boundary.CommitBoundary;
 import dev.ikm.tinkar.entity.boundary.Residence;
 import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
 import dev.ikm.tinkar.entity.graph.EntityVertex;
-import network.ike.foundation.ike.bindings.IkeConcept;
-import network.ike.foundation.ike.bindings.IkePattern;
 import network.ike.komet.document.StampNames;
 import network.ike.komet.document.VertexReader;
 import org.junit.jupiter.api.BeforeAll;
@@ -78,7 +78,7 @@ class VertexJournalStoreIT extends JournalStoreIT {
         int after = EntityHandle.get(rootNid).expectSemantic().versions().size();
         store.appendExchange(anchor, "Growing vertex conversation", "u2", "a2");
         assertEquals(after + 1, EntityHandle.get(rootNid).expectSemantic().versions().size(), "one root version per exchange");
-        assertTrue(EntityService.get().semanticsForComponentOfPattern(rootNid, IkePattern.JOURNAL_MANIFEST_PATTERN.nid()).toList().isEmpty(),
+        assertTrue(EntityService.get().semanticsForComponentOfPattern(rootNid, KometPattern.JOURNAL_MANIFEST_PATTERN.nid()).toList().isEmpty(),
                 "no manifest: the order is the tree's");
         assertEquals(List.of("u1", "a1", "u2", "a2"), store.load(anchor).orElseThrow().stream().map(JournalStore.TurnRecord::markdown).toList());
     }
@@ -91,32 +91,32 @@ class VertexJournalStoreIT extends JournalStoreIT {
 
         // The journal's own pattern: local data, named for the conversation.
         PatternEntityVersion pattern = (PatternEntityVersion) EntityHandle.get(patternNid).expectPattern().versions().getFirst();
-        assertEquals(IkeConcept.DOCUMENT_VERTEX.nid(), pattern.semanticMeaningNid());
+        assertEquals(KometConcept.DOCUMENT_VERTEX.nid(), pattern.semanticMeaningNid());
         assertEquals(Residence.LOCAL, EntityBoundaries.birthResidence(patternNid), "a journal is local data");
         assertEquals("Vertex conversation", StampNames.name(Calculators.View.Default(), patternNid));
         assertEquals(patternNid, rootEntity.referencedComponentNid(), "the root references its pattern");
 
         EntityVertex root = vertex(rawLatest(rootEntity.nid()));
-        assertEquals(IkeConcept.CONVERSATION_JOURNAL.nid(), root.getMeaningNid());
-        assertEquals("Vertex conversation", root.properties().get(IkeConcept.DOCUMENT_ELEMENT_TITLE.nid()));
+        assertEquals(KometConcept.CONVERSATION_JOURNAL.nid(), root.getMeaningNid());
+        assertEquals("Vertex conversation", root.properties().get(KometConcept.DOCUMENT_ELEMENT_TITLE.nid()));
         long[] turns = VertexReader.members(root);
         assertEquals(2, turns.length, "one exchange = two turns");
 
         SemanticEntityVersion assistantTurn = rawLatest(turns[1]);
-        assertEquals(IkeConcept.CONVERSATION_TURN.nid(), vertex(assistantTurn).getMeaningNid());
-        assertEquals(IkeConcept.KOMET_ASSISTANT.nid(), assistantTurn.authorNid(), "the turn's author");
+        assertEquals(KometConcept.CONVERSATION_TURN.nid(), vertex(assistantTurn).getMeaningNid());
+        assertEquals(KometConcept.KOMET_ASSISTANT.nid(), assistantTurn.authorNid(), "the turn's author");
         long[] members = VertexReader.members(vertex(assistantTurn));
         assertEquals(3, members.length, "paragraph, blank line, listing");
-        assertEquals(IkeConcept.DOCUMENT_PARAGRAPH.nid(), vertex(rawLatest(members[0])).getMeaningNid());
-        assertEquals(IkeConcept.PROSE_LINE.nid(), vertex(rawLatest(VertexReader.members(vertex(rawLatest(members[0])))[0])).getMeaningNid());
-        assertEquals(IkeConcept.BLANK_LINE.nid(), vertex(rawLatest(members[1])).getMeaningNid(), "a blank line is the turn's own line");
+        assertEquals(KometConcept.DOCUMENT_PARAGRAPH.nid(), vertex(rawLatest(members[0])).getMeaningNid());
+        assertEquals(KometConcept.PROSE_LINE.nid(), vertex(rawLatest(VertexReader.members(vertex(rawLatest(members[0])))[0])).getMeaningNid());
+        assertEquals(KometConcept.BLANK_LINE.nid(), vertex(rawLatest(members[1])).getMeaningNid(), "a blank line is the turn's own line");
         EntityVertex listing = vertex(rawLatest(members[2]));
-        assertEquals(IkeConcept.DOCUMENT_LISTING.nid(), listing.getMeaningNid());
-        assertEquals("java", listing.properties().get(IkeConcept.DOCUMENT_ELEMENT_PARAMETERS.nid()), "the fence's info string");
+        assertEquals(KometConcept.DOCUMENT_LISTING.nid(), listing.getMeaningNid());
+        assertEquals("java", listing.properties().get(KometConcept.DOCUMENT_ELEMENT_PARAMETERS.nid()), "the fence's info string");
         long[] code = VertexReader.members(listing);
-        assertEquals(List.of(IkeConcept.DELIMITER_LINE.nid(), IkeConcept.VERBATIM_LINE.nid(), IkeConcept.DELIMITER_LINE.nid()),
+        assertEquals(List.of(KometConcept.DELIMITER_LINE.nid(), KometConcept.VERBATIM_LINE.nid(), KometConcept.DELIMITER_LINE.nid()),
                 java.util.Arrays.stream(code).mapToObj(n -> vertex(rawLatest(n)).getMeaningNid()).toList());
-        assertEquals("int x;", vertex(rawLatest(code[1])).properties().get(IkeConcept.LINE_SOURCE.nid()));
+        assertEquals("int x;", vertex(rawLatest(code[1])).properties().get(KometConcept.LINE_SOURCE.nid()));
 
         int[] elements = {0};
         EntityService.get().forEachSemanticOfPattern(patternNid, s -> {

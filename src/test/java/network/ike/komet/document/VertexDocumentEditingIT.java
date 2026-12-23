@@ -19,13 +19,13 @@ package network.ike.komet.document;
 
 
 import design.knowledge.stamp.adoc.dialect.Block;
+import dev.ikm.komet.terms.KometConcept;
 import dev.ikm.tinkar.common.id.LongIdList;
 import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.entity.EntityHandle;
 import dev.ikm.tinkar.entity.SemanticEntity;
 import dev.ikm.tinkar.entity.SemanticEntityVersion;
 import dev.ikm.tinkar.entity.graph.EntityVertex;
-import network.ike.foundation.ike.bindings.IkeConcept;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 
@@ -67,15 +67,15 @@ class VertexDocumentEditingIT extends DocumentEditingIT {
         DocumentEditor.Edit done = DocumentEditor.editBlock(anchor, paragraph, "The first line, revised.\nA new line.\nThe second line.\n", edit);
         assertEquals(new DocumentEditor.Edit(paragraph, 1, 1, 0), done);
 
-        long[] members = ((LongIdList) pendingVertex(paragraph).properties().get(IkeConcept.DOCUMENT_ELEMENT_MEMBERS.nid())).toArray();
+        long[] members = ((LongIdList) pendingVertex(paragraph).properties().get(KometConcept.DOCUMENT_ELEMENT_MEMBERS.nid())).toArray();
         assertEquals(3, members.length);
         assertEquals(old.get(0), members[0], "the revised line keeps its vertex");
         assertEquals(old.get(1), members[2]);
-        assertEquals(IkeConcept.DOCUMENT_PARAGRAPH.nid(), pendingVertex(paragraph).getMeaningNid(), "the paragraph keeps its meaning");
+        assertEquals(KometConcept.DOCUMENT_PARAGRAPH.nid(), pendingVertex(paragraph).getMeaningNid(), "the paragraph keeps its meaning");
 
         EntityVertex revised = pendingVertex(members[0]);
-        assertEquals(IkeConcept.PROSE_LINE.nid(), revised.getMeaningNid());
-        assertEquals("The first line, revised.", revised.properties().get(IkeConcept.LINE_SOURCE.nid()));
+        assertEquals(KometConcept.PROSE_LINE.nid(), revised.getMeaningNid());
+        assertEquals("The first line, revised.", revised.properties().get(KometConcept.LINE_SOURCE.nid()));
         assertEquals(EntityHandle.get(members[0]).expectEntity().publicId().asUuidArray()[0], revised.vertexId().asUuid(),
                 "the vertex's identity is its semantic's");
 
@@ -83,7 +83,7 @@ class VertexDocumentEditingIT extends DocumentEditingIT {
         long rootNid = EntityHandle.get(anchor.asUuidArray()[0]).expectEntity().nid();
         assertEquals(EntityHandle.get(rootNid).expectSemantic().patternNid(), inserted.patternNid(), "a new line is a vertex of the document's own pattern");
         assertEquals(rootNid, inserted.referencedComponentNid(), "and references the document's root");
-        assertEquals("A new line.", pendingVertex(members[1]).properties().get(IkeConcept.LINE_SOURCE.nid()));
+        assertEquals("A new line.", pendingVertex(members[1]).properties().get(KometConcept.LINE_SOURCE.nid()));
 
         assertEquals(before.lines().stream().map(GitDocumentMaterializer.StoredLine::text).toList(),
                 GitDocumentMaterializer.load(anchor).orElseThrow().lines().stream().map(GitDocumentMaterializer.StoredLine::text).toList(),
@@ -117,7 +117,7 @@ class VertexDocumentEditingIT extends DocumentEditingIT {
         List<GitDocumentMaterializer.StoredSentence> after = pending.sentences().get(paragraph);
         assertEquals(sentences.get(1).nid(), after.get(1).nid(), "the sentence keeps its identity");
         assertEquals("A machine takes it, renews it while working, and returns it when the work is done.",
-                pendingVertex(after.get(1).nid()).properties().get(IkeConcept.SEGMENT_TEXT.nid()));
+                pendingVertex(after.get(1).nid()).properties().get(KometConcept.SEGMENT_TEXT.nid()));
         assertEquals(sentences.get(0).nid(), after.get(0).nid());
         assertTrue(EntityHandle.get(sentences.get(0).nid()).expectSemantic().versions().stream()
                 .noneMatch(v -> ((SemanticEntityVersion) v).uncommitted()), "the unchanged sentence gets no version");

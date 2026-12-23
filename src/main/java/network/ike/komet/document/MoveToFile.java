@@ -22,6 +22,8 @@ import design.knowledge.stamp.adoc.model.AnnotationKind;
 import design.knowledge.stamp.adoc.model.AnnotationTarget;
 import design.knowledge.stamp.adoc.model.KonceptRef;
 import design.knowledge.stamp.adoc.model.LineRange;
+import dev.ikm.komet.terms.KometConcept;
+import dev.ikm.komet.terms.KometPattern;
 import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.common.id.LongIdList;
 import dev.ikm.tinkar.common.service.PrimitiveData;
@@ -34,8 +36,6 @@ import dev.ikm.tinkar.entity.SemanticEntityVersion;
 import dev.ikm.tinkar.entity.StampEntity;
 import dev.ikm.tinkar.terms.EntityFacade;
 import dev.ikm.tinkar.terms.State;
-import network.ike.foundation.ike.bindings.IkeConcept;
-import network.ike.foundation.ike.bindings.IkePattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -207,7 +207,7 @@ final class MoveToFile {
     static List<Note> notes(PublicId anchor) {
         List<Note> notes = new ArrayList<>();
         long rootNid = EntityService.get().nidForPublicId(anchor);
-        EntityService.get().semanticsForComponentOfPattern(rootNid, IkePattern.ANNOTATION_PATTERN.nid())
+        EntityService.get().semanticsForComponentOfPattern(rootNid, KometPattern.ANNOTATION_PATTERN.nid())
                 .filter(annotation -> annotation.publicId().asUuidArray()[0].version() == 4)      // written here, not read from a commit
                 .forEach(annotation -> {
                     List<SemanticEntityVersion> versions = new ArrayList<>();
@@ -352,7 +352,7 @@ final class MoveToFile {
                 Version version = step.version();
                 List<String> written = written(version, identity);
                 Files.write(target, written, StandardCharsets.UTF_8);
-                boolean assistant = version.author() == IkeConcept.KOMET_ASSISTANT.nid();
+                boolean assistant = version.author() == KometConcept.KOMET_ASSISTANT.nid();
                 assistantAsPerson |= assistant && !assistantNamed;
                 variables.putAll(variables(version.author(), personNid, authors));
                 variables.put("GIT_AUTHOR_DATE", ConversationFile.gitDate(second * 1000));
@@ -507,7 +507,7 @@ final class MoveToFile {
      * person, or the author whose lines a copy brought in, under the person.
      */
     private static Map<String, String> variables(long author, long personNid, Optional<CommitAuthors> authors) {
-        if (author == IkeConcept.KOMET_ASSISTANT.nid()) {
+        if (author == KometConcept.KOMET_ASSISTANT.nid()) {
             return authors.flatMap(CommitAuthors::assistant).isPresent() ? authors.get().assistantsWork() : personsOwn(authors);
         }
         if (author == personNid) {

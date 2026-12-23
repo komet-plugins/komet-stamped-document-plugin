@@ -15,6 +15,7 @@
  */
 package network.ike.komet.document;
 
+import dev.ikm.komet.terms.KometPattern;
 import dev.ikm.tinkar.common.id.LongIdList;
 import dev.ikm.tinkar.entity.Entity;
 import dev.ikm.tinkar.entity.EntityHandle;
@@ -24,7 +25,6 @@ import dev.ikm.tinkar.entity.SemanticEntity;
 import dev.ikm.tinkar.entity.SemanticEntityVersion;
 import dev.ikm.tinkar.entity.StampEntity;
 import dev.ikm.tinkar.terms.State;
-import network.ike.foundation.ike.bindings.IkePattern;
 import network.ike.komet.document.GitDocumentMaterializer.StoredDocument;
 
 import java.util.ArrayList;
@@ -196,7 +196,7 @@ public final class DocumentHistory {
         }
         long anchorNid = EntityService.get().nidForPublicId(document.anchor());
         List<SemanticEntity<SemanticEntityVersion>> manifests = EntityService.get()
-                .semanticsForComponentOfPattern(anchorNid, IkePattern.JOURNAL_MANIFEST_PATTERN.nid()).toList();
+                .semanticsForComponentOfPattern(anchorNid, KometPattern.JOURNAL_MANIFEST_PATTERN.nid()).toList();
         if (manifests.isEmpty()) {
             return NONE;
         }

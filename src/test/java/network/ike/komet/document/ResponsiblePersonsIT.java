@@ -19,6 +19,7 @@ import design.knowledge.stamp.adoc.identity.GitIdentityAdapter;
 import design.knowledge.stamp.adoc.identity.Identity;
 import design.knowledge.stamp.adoc.model.Person;
 import dev.ikm.komet.terms.KometConcept;
+import dev.ikm.komet.terms.KometPattern;
 import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.common.id.PublicIds;
 import dev.ikm.tinkar.common.service.PrimitiveData;
@@ -37,8 +38,6 @@ import dev.ikm.tinkar.terms.EntityFacade;
 import dev.ikm.tinkar.terms.KernelConcept;
 import dev.ikm.tinkar.terms.KernelPattern;
 import dev.ikm.tinkar.terms.State;
-import network.ike.foundation.ike.bindings.IkeConcept;
-import network.ike.foundation.ike.bindings.IkePattern;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -105,8 +104,8 @@ class ResponsiblePersonsIT {
                 assistant.email=ada-claude@komet.ike.network
                 """, () -> GitDocumentMaterializer.materialize(dir, dir.resolve("ada.adoc")));
 
-        assertRecord(author("Ada's Claude", "ada-claude@komet.ike.network"), person, IkeConcept.DIRECTED_ASSISTANT);
-        assertRecord(author("Ada Lovelace", "ada@example.test"), person, IkeConcept.EARLIER_IDENTITY);
+        assertRecord(author("Ada's Claude", "ada-claude@komet.ike.network"), person, KometConcept.DIRECTED_ASSISTANT);
+        assertRecord(author("Ada Lovelace", "ada@example.test"), person, KometConcept.EARLIER_IDENTITY);
         assertEquals(List.of(), records(author("Charles Babbage", "charles@example.test")), "no one is responsible for his work");
         assertEquals(List.of(), records(person), "her identity is her own");
 
@@ -133,7 +132,7 @@ class ResponsiblePersonsIT {
                 assistant.email=grace-claude@komet.ike.network
                 """;
         withFile(file, () -> GitDocumentMaterializer.materialize(dir, dir.resolve("grace.adoc")));
-        assertRecord(assistant, author("Grace Hopper", "grace@komet.ike.network"), IkeConcept.DIRECTED_ASSISTANT);
+        assertRecord(assistant, author("Grace Hopper", "grace@komet.ike.network"), KometConcept.DIRECTED_ASSISTANT);
 
         withFile(file, () -> GitDocumentMaterializer.materialize(dir, dir.resolve("grace.adoc")));
         assertEquals(1, records(assistant).getFirst().versions().size(), "reading it again adds nothing");
@@ -151,7 +150,7 @@ class ResponsiblePersonsIT {
         assertEquals(1, ResponsiblePersons.recordIfAbsent(List.of(assistant), first));
         assertEquals(0, ResponsiblePersons.recordIfAbsent(List.of(assistant), second));
 
-        assertRecord(assistant, author("Mary Somerville", "mary@komet.ike.network"), IkeConcept.DIRECTED_ASSISTANT);
+        assertRecord(assistant, author("Mary Somerville", "mary@komet.ike.network"), KometConcept.DIRECTED_ASSISTANT);
         assertTrue(GitStampVocabulary.entityAbsent(GitStampTerms.concept(author("Emmy Noether", "emmy@komet.ike.network"))),
                 "nothing is added for the person of the second file");
         assertEquals("Shared Claude, directed by Mary Somerville", shown("Shared Claude", "shared-claude@komet.ike.network"));
@@ -167,7 +166,7 @@ class ResponsiblePersonsIT {
         SemanticEntity<SemanticEntityVersion> record = records(assistant).getFirst();
         try (StampedWriter writer = StampedWriter.open("retire", State.INACTIVE, System.currentTimeMillis() + 1,
                 KernelConcept.USER, KometConcept.DEVELOPMENT_MODULE, KernelConcept.DEVELOPMENT_PATH)) {
-            writer.semantic(record.publicId(), IkePattern.RESPONSIBLE_PERSON_PATTERN.publicId(),
+            writer.semantic(record.publicId(), KometPattern.RESPONSIBLE_PERSON_PATTERN.publicId(),
                     GitStampTerms.concept(assistant).publicId(), record.versions().getFirst().fieldValues().toArray());
             writer.commit();
         }
@@ -217,7 +216,7 @@ class ResponsiblePersonsIT {
         assertEquals(1, records.size(), "one record on " + author.name());
         SemanticEntity<SemanticEntityVersion> record = records.getFirst();
         PublicId concept = PublicIds.of(author.uuid());
-        assertEquals(PublicIds.of(UuidT5Generator.singleSemanticUuid(IkePattern.RESPONSIBLE_PERSON_PATTERN.publicId(), concept)),
+        assertEquals(PublicIds.of(UuidT5Generator.singleSemanticUuid(KometPattern.RESPONSIBLE_PERSON_PATTERN.publicId(), concept)),
                 record.publicId(), "the identity every machine makes");
         assertEquals(1, record.versions().size());
         SemanticEntityVersion version = record.versions().getFirst();
@@ -232,7 +231,7 @@ class ResponsiblePersonsIT {
 
     private static List<SemanticEntity<SemanticEntityVersion>> records(Identity author) {
         return EntityService.get().semanticsForComponentOfPattern(GitStampTerms.concept(author).nid(),
-                IkePattern.RESPONSIBLE_PERSON_PATTERN.nid()).toList();
+                KometPattern.RESPONSIBLE_PERSON_PATTERN.nid()).toList();
     }
 
     private static Map<Long, String> descriptions(long nid) {

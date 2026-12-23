@@ -27,7 +27,6 @@ import dev.ikm.tinkar.entity.boundary.ModuleResidence;
 import dev.ikm.tinkar.entity.load.LoadEntitiesFromProtobufFile;
 import network.ike.docs.linebreak.DocumentForm;
 import network.ike.docs.linebreak.asciidoctor.AsciidoctorProse;
-import network.ike.foundation.ike.bindings.IkeConcept;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -161,7 +160,7 @@ class DocumentLineBreaksIT {
         Path dir = repository("other-author");
         PublicId anchor = GitDocumentMaterializer.materialize(dir, dir.resolve("note.adoc")).anchor();
         long paragraph = paragraph(anchor, "The film wore through in patients, the implant broke up, and the tissue around the joint reacted to the particles.");
-        EditCoordinateRecord assistant = EditCoordinateRecord.make(IkeConcept.KOMET_ASSISTANT.nid(),
+        EditCoordinateRecord assistant = EditCoordinateRecord.make(KometConcept.KOMET_ASSISTANT.nid(),
                 edit.getDefaultModuleNid(), edit.getDefaultPathNid());
         assertTrue(KometActions.expect(KometConcept.EDIT_DOCUMENT_BLOCK).perform(EditDocumentBlock.input(paragraph,
                 "The film wore through."), Calculators.View.Default(), assistant).completed());

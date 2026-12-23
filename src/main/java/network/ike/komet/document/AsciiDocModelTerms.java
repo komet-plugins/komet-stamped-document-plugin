@@ -26,8 +26,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-import static network.ike.foundation.ike.bindings.IkeConcept.*;
-import static network.ike.foundation.ike.bindings.IkePattern.*;
+import static dev.ikm.komet.terms.KometConcept.*;
+import static dev.ikm.komet.terms.KometPattern.*;
 
 /**
  * How a parsed AsciiDoc document maps onto the AsciiDoc document model the IKE starter set

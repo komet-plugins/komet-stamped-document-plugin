@@ -15,6 +15,8 @@
  */
 package network.ike.komet.document;
 
+import dev.ikm.komet.terms.KometConcept;
+import dev.ikm.komet.terms.KometPattern;
 import dev.ikm.tinkar.common.id.LongIdList;
 import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.common.service.PrimitiveData;
@@ -31,8 +33,6 @@ import dev.ikm.tinkar.entity.graph.EntityVertex;
 import dev.ikm.tinkar.entity.load.LoadEntitiesFromProtobufFile;
 import dev.ikm.tinkar.terms.ConceptFacade;
 import dev.ikm.tinkar.terms.State;
-import network.ike.foundation.ike.bindings.IkeConcept;
-import network.ike.foundation.ike.bindings.IkePattern;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -112,33 +112,33 @@ class VertexMaterializerIT {
         // The document's own pattern, derived from the template, born ephemeral.
         SemanticEntity<?> rootEntity = EntityHandle.get(result.anchor()).expectSemantic();
         PatternEntityVersion pattern = (PatternEntityVersion) EntityHandle.get(rootEntity.patternNid()).expectPattern().versions().getFirst();
-        assertEquals(IkeConcept.DOCUMENT_VERTEX.nid(), pattern.semanticMeaningNid(), "the document's pattern means Document vertex");
+        assertEquals(KometConcept.DOCUMENT_VERTEX.nid(), pattern.semanticMeaningNid(), "the document's pattern means Document vertex");
         assertEquals(Residence.SAVED_IN_FILE, EntityBoundaries.birthResidence(rootEntity.patternNid()), "a document in git is file data");
         assertEquals(rootEntity.patternNid(), rootEntity.referencedComponentNid(), "the root references the document's pattern");
 
         // The root: its meaning, title, topic id and members.
         EntityVertex rootVertex = latest(result.anchor().asUuidArray()[0]);
-        assertEquals(IkeConcept.ASCIIDOC_DOCUMENT.nid(), rootVertex.getMeaningNid());
-        assertEquals("Demo Title", property(rootVertex, IkeConcept.DOCUMENT_ELEMENT_TITLE));
-        assertEquals("dev-vertex-demo", property(rootVertex, IkeConcept.TOPIC_ID));
+        assertEquals(KometConcept.ASCIIDOC_DOCUMENT.nid(), rootVertex.getMeaningNid());
+        assertEquals("Demo Title", property(rootVertex, KometConcept.DOCUMENT_ELEMENT_TITLE));
+        assertEquals("dev-vertex-demo", property(rootVertex, KometConcept.TOPIC_ID));
 
         // A section and its heading line.
         long details = memberWithTitle(rootVertex, "Details");
         EntityVertex section = latest(details);
-        assertEquals(IkeConcept.DOCUMENT_SECTION.nid(), section.getMeaningNid());
-        assertEquals(1, property(section, IkeConcept.DOCUMENT_ELEMENT_LEVEL));
+        assertEquals(KometConcept.DOCUMENT_SECTION.nid(), section.getMeaningNid());
+        assertEquals(1, property(section, KometConcept.DOCUMENT_ELEMENT_LEVEL));
         EntityVertex heading = latest(members(section)[0]);
-        assertEquals(IkeConcept.HEADING_LINE.nid(), heading.getMeaningNid(), "the section's first member is its heading line");
-        assertEquals("== Details", property(heading, IkeConcept.LINE_SOURCE));
-        assertEquals("Details", property(heading, IkeConcept.DOCUMENT_ELEMENT_TITLE));
+        assertEquals(KometConcept.HEADING_LINE.nid(), heading.getMeaningNid(), "the section's first member is its heading line");
+        assertEquals("== Details", property(heading, KometConcept.LINE_SOURCE));
+        assertEquals("Details", property(heading, KometConcept.DOCUMENT_ELEMENT_TITLE));
 
         // A revised line keeps its identity: the same vertex, a second version with the new words;
         // its paragraph's Members did not change, so the paragraph has one version.
         long claim = findLine(rootVertex, "Second claim, revised.");
         assertEquals(2, activeVersions(claim), "the revision is a new version of the same line vertex");
-        assertTrue(!retired(rootEntity.patternNid(), IkeConcept.PROSE_LINE, "Second claim."), "nothing was retired by the revision");
+        assertTrue(!retired(rootEntity.patternNid(), KometConcept.PROSE_LINE, "Second claim."), "nothing was retired by the revision");
         long paragraph = parentOf(rootVertex, claim);
-        assertEquals(IkeConcept.DOCUMENT_PARAGRAPH.nid(), latest(paragraph).getMeaningNid());
+        assertEquals(KometConcept.DOCUMENT_PARAGRAPH.nid(), latest(paragraph).getMeaningNid());
         assertEquals(1, activeVersions(paragraph), "the paragraph's Members did not change");
 
         // References hang from their line.
@@ -149,7 +149,7 @@ class VertexMaterializerIT {
         assertTrue(xref.properties().containsValue("other-topic"), "the cross reference carries its target");
 
         // The dropped listing: its verbatim line has an inactive latest version.
-        assertTrue(retired(rootEntity.patternNid(), IkeConcept.VERBATIM_LINE, "key: value"), "the listing's verbatim line was retired");
+        assertTrue(retired(rootEntity.patternNid(), KometConcept.VERBATIM_LINE, "key: value"), "the listing's verbatim line was retired");
 
         // Converges: a second run writes nothing.
         assertEquals(0, GitDocumentMaterializer.materialize(dir, file).commits(), "a later run skips the recorded commits");
@@ -166,7 +166,7 @@ class VertexMaterializerIT {
         dev.ikm.tinkar.terms.EntityProxy.Concept module = dev.ikm.tinkar.terms.EntityProxy.Concept.make("old-clone",
                 java.util.UUID.randomUUID());
         try (dev.ikm.tinkar.entity.transaction.StampedWriter writer = dev.ikm.tinkar.entity.transaction.StampedWriter.open("old module",
-                State.ACTIVE, System.currentTimeMillis(), dev.ikm.tinkar.terms.KernelConcept.USER, IkeConcept.DEVELOPMENT_MODULE,
+                State.ACTIVE, System.currentTimeMillis(), dev.ikm.tinkar.terms.KernelConcept.USER, KometConcept.DEVELOPMENT_MODULE,
                 dev.ikm.tinkar.terms.KernelConcept.DEVELOPMENT_PATH)) {
             writer.concept(module.publicId());
             writer.fullyQualifiedName(module.publicId(), "old-clone");
@@ -218,25 +218,25 @@ class VertexMaterializerIT {
         assertEquals(3, result.commits());
         EntityVertex rootVertex = latest(result.anchor().asUuidArray()[0]);
         long paragraph = parentOf(rootVertex, findLine(rootVertex, "The lease is a loan of a working set."));
-        Object content = property(latest(paragraph), IkeConcept.BLOCK_CONTENT);
+        Object content = property(latest(paragraph), KometConcept.BLOCK_CONTENT);
         assertTrue(content instanceof LongIdList, "the paragraph lists its sentences as Content");
         long[] sentences = ((LongIdList) content).toArray();
         assertEquals(2, sentences.length);
 
         EntityVertex first = latest(sentences[0]);
-        assertEquals(IkeConcept.SENTENCE.nid(), first.getMeaningNid());
-        assertEquals("The lease is a loan of a working set.", property(first, IkeConcept.SEGMENT_TEXT));
+        assertEquals(KometConcept.SENTENCE.nid(), first.getMeaningNid());
+        assertEquals("The lease is a loan of a working set.", property(first, KometConcept.SEGMENT_TEXT));
         assertEquals(1, activeVersions(sentences[0]), "the reflow wrote no version of an unchanged sentence");
 
         EntityVertex second = latest(sentences[1]);
         assertEquals("A machine *takes* it, renews it while working, and returns it when the work is done.",
-                property(second, IkeConcept.SEGMENT_TEXT));
+                property(second, KometConcept.SEGMENT_TEXT));
         assertEquals(2, activeVersions(sentences[1]), "the revision is a new version of the same sentence");
         long[] inline = members(second);
         assertEquals(1, inline.length);
         EntityVertex strong = latest(inline[0]);
-        assertEquals(IkeConcept.STRONG.nid(), strong.getMeaningNid());
-        assertEquals("*takes*", property(strong, IkeConcept.SEGMENT_TEXT));
+        assertEquals(KometConcept.STRONG.nid(), strong.getMeaningNid());
+        assertEquals("*takes*", property(strong, KometConcept.SEGMENT_TEXT));
         assertEquals(1, activeVersions(inline[0]), "an element whose text did not change keeps its one version");
     }
 
@@ -375,8 +375,8 @@ class VertexMaterializerIT {
         PublicId leadId = PrimitiveData.publicId(leadNid);
         try (dev.ikm.tinkar.entity.transaction.StampedWriter writer = dev.ikm.tinkar.entity.transaction.StampedWriter.open(
                 "an earlier splitter", State.ACTIVE, time, author, module, path)) {
-            writer.semantic(leadId, pattern, referenced, VertexMaterializer.value(leadId.asUuidArray()[0], IkeConcept.SENTENCE,
-                    java.util.Map.of(IkeConcept.SEGMENT_TEXT, lead + " " + next)));
+            writer.semantic(leadId, pattern, referenced, VertexMaterializer.value(leadId.asUuidArray()[0], KometConcept.SENTENCE,
+                    java.util.Map.of(KometConcept.SEGMENT_TEXT, lead + " " + next)));
             writer.restamp(State.INACTIVE, time, author, module, path);
             writer.semantic(PrimitiveData.publicId(nextNid), pattern, referenced, latest(nextNid));
             writer.commit();
@@ -425,13 +425,13 @@ class VertexMaterializerIT {
     }
 
     private static long[] members(EntityVertex vertex) {
-        Object members = vertex.properties().get(IkeConcept.DOCUMENT_ELEMENT_MEMBERS.nid());
+        Object members = vertex.properties().get(KometConcept.DOCUMENT_ELEMENT_MEMBERS.nid());
         return members instanceof LongIdList ids ? ids.toArray() : new long[0];
     }
 
     private static long memberWithTitle(EntityVertex parent, String title) {
         for (long member : members(parent)) {
-            if (title.equals(property(latest(member), IkeConcept.DOCUMENT_ELEMENT_TITLE))) {
+            if (title.equals(property(latest(member), KometConcept.DOCUMENT_ELEMENT_TITLE))) {
                 return member;
             }
         }
@@ -447,7 +447,7 @@ class VertexMaterializerIT {
         while (!stack.isEmpty()) {
             long nid = stack.removeLast();
             EntityVertex vertex = latest(nid);
-            if (source.equals(property(vertex, IkeConcept.LINE_SOURCE))) {
+            if (source.equals(property(vertex, KometConcept.LINE_SOURCE))) {
                 return nid;
             }
             for (long m : members(vertex)) {
@@ -463,7 +463,7 @@ class VertexMaterializerIT {
         EntityService.get().forEachSemanticOfPattern(patternNid, semantic -> {
             SemanticEntityVersion latest = latestVersion(semantic.nid());
             if (latest.state() == State.INACTIVE && latest.fieldValues().get(0) instanceof EntityVertex v
-                    && v.getMeaningNid() == meaning.nid() && source.equals(property(v, IkeConcept.LINE_SOURCE))) {
+                    && v.getMeaningNid() == meaning.nid() && source.equals(property(v, KometConcept.LINE_SOURCE))) {
                 found[0] = true;
             }
         });

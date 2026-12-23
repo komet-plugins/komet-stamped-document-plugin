@@ -17,12 +17,12 @@ package network.ike.komet.document;
 
 import design.knowledge.stamp.adoc.model.AnnotationKind;
 import design.knowledge.stamp.adoc.model.CommitEvent;
+import dev.ikm.komet.terms.KometConcept;
 import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.common.id.PublicIds;
 import dev.ikm.tinkar.common.service.PrimitiveData;
 import dev.ikm.tinkar.terms.ConceptFacade;
 import dev.ikm.tinkar.terms.EntityProxy;
-import network.ike.foundation.ike.bindings.IkeConcept;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -44,9 +44,9 @@ public final class StampedDocumentTerms {
      */
     public static ConceptFacade kind(AnnotationKind kind) {
         return switch (kind) {
-            case AFFIRMATION -> IkeConcept.AFFIRMATION;
-            case REFUTATION -> IkeConcept.REFUTATION;
-            case COMMENT -> IkeConcept.UNCATEGORIZED_COMMENT;
+            case AFFIRMATION -> KometConcept.AFFIRMATION;
+            case REFUTATION -> KometConcept.REFUTATION;
+            case COMMENT -> KometConcept.UNCATEGORIZED_COMMENT;
             // A retraction is recorded as an inactive version of what it retracts, never as an annotation of its own.
             case RETRACTION -> throw new IllegalArgumentException("a retraction has no annotation concept of its own; it retires its target");
         };

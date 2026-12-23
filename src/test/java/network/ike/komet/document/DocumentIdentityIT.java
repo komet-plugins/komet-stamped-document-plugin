@@ -17,6 +17,7 @@ package network.ike.komet.document;
 
 import design.knowledge.stamp.adoc.dialect.Block;
 import design.knowledge.stamp.adoc.model.AnnotationKind;
+import dev.ikm.komet.terms.KometConcept;
 import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.common.service.PrimitiveData;
 import dev.ikm.tinkar.coordinate.Coordinates;
@@ -27,7 +28,6 @@ import dev.ikm.tinkar.entity.boundary.ModuleResidence;
 import dev.ikm.tinkar.entity.load.LoadEntitiesFromProtobufFile;
 import dev.ikm.tinkar.terms.EntityProxy;
 import javafx.application.Platform;
-import network.ike.foundation.ike.bindings.IkeConcept;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
@@ -211,7 +211,7 @@ class DocumentIdentityIT {
         DocumentEditor.addBlock(anchor, rootBlock, Block.Kind.PARAGRAPH, "A finding to review.", edit);
         assertEquals(DocumentFiles.Outcome.SAVED_HERE, DocumentFiles.saveHere(anchor).outcome());
         Thread.sleep(1100);
-        EditCoordinateRecord assistant = EditCoordinateRecord.make(IkeConcept.KOMET_ASSISTANT.nid(), edit.getDefaultModuleNid(), edit.getDefaultPathNid());
+        EditCoordinateRecord assistant = EditCoordinateRecord.make(KometConcept.KOMET_ASSISTANT.nid(), edit.getDefaultModuleNid(), edit.getDefaultPathNid());
         DocumentEditor.editBlock(anchor, paragraph(anchor, "A finding to review."), "A finding to review, as the assistant put it.\n", assistant);
         assertEquals(DocumentFiles.Outcome.SAVED_HERE, DocumentFiles.saveHere(anchor).outcome());
         Thread.sleep(1100);

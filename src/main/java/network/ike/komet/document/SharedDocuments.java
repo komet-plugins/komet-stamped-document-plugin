@@ -17,6 +17,7 @@ package network.ike.komet.document;
 
 import design.knowledge.stamp.adoc.git.GitRepo;
 import design.knowledge.stamp.adoc.model.AnnotationKind;
+import dev.ikm.komet.terms.KometPattern;
 import dev.ikm.tinkar.common.id.LongIds;
 import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.common.id.PublicIds;
@@ -44,7 +45,6 @@ import dev.ikm.tinkar.terms.ConceptFacade;
 import dev.ikm.tinkar.terms.EntityProxy;
 import dev.ikm.tinkar.terms.KernelConcept;
 import dev.ikm.tinkar.terms.State;
-import network.ike.foundation.ike.bindings.IkePattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -466,7 +466,7 @@ public final class SharedDocuments {
         try (StampedWriter writer = StampedWriter.open(kind.label().toLowerCase(java.util.Locale.ROOT) + " on " + DocumentScopes.name(anchor), State.ACTIVE,
                 EntityProxy.Concept.make(edit.getAuthorNidForChanges()),
                 EntityProxy.Concept.make(PrimitiveData.text(module), PrimitiveData.publicId(module)), KernelConcept.DEVELOPMENT_PATH)) {
-            writer.semantic(annotation, IkePattern.ANNOTATION_PATTERN.publicId(), anchor,
+            writer.semantic(annotation, KometPattern.ANNOTATION_PATTERN.publicId(), anchor,
                     StampedDocumentTerms.kind(kind), EntityProxy.make(reviewed),
                     LongIds.list.of(lines.stream().mapToLong(Long::longValue).toArray()), said,
                     StampedDocumentTerms.textRange(lines.size(), List.of()));
@@ -511,7 +511,7 @@ public final class SharedDocuments {
                 EntityProxy.Concept.make(PrimitiveData.text(module), PrimitiveData.publicId(module)), KernelConcept.DEVELOPMENT_PATH)) {
             for (SemanticEntity<SemanticEntityVersion> target : targets) {
                 SemanticEntityVersion made = GitDocumentMaterializer.latest(target, false);
-                writer.semantic(target.publicId(), IkePattern.ANNOTATION_PATTERN.publicId(), anchor, made.fieldValues().toArray());
+                writer.semantic(target.publicId(), KometPattern.ANNOTATION_PATTERN.publicId(), anchor, made.fieldValues().toArray());
             }
             writer.commit();
         }
@@ -532,7 +532,7 @@ public final class SharedDocuments {
         }
         long root = EntityService.get().nidForPublicId(anchor);
         List<SemanticEntity<SemanticEntityVersion>> sources = EntityService.get()
-                .semanticsForComponentOfPattern(root, IkePattern.GIT_SOURCE_PATTERN.nid()).toList();
+                .semanticsForComponentOfPattern(root, KometPattern.GIT_SOURCE_PATTERN.nid()).toList();
         if (sources.isEmpty()) {
             throw new Refused("The document has no source to anchor an annotation to.");
         }
@@ -571,7 +571,7 @@ public final class SharedDocuments {
     }
 
     private static Stream<SemanticEntity<SemanticEntityVersion>> inNoFile(PublicId anchor) {
-        return EntityService.get().semanticsForComponentOfPattern(EntityService.get().nidForPublicId(anchor), IkePattern.ANNOTATION_PATTERN.nid())
+        return EntityService.get().semanticsForComponentOfPattern(EntityService.get().nidForPublicId(anchor), KometPattern.ANNOTATION_PATTERN.nid())
                 .filter(annotation -> annotation.publicId().asUuidArray()[0].version() == 4);
     }
 

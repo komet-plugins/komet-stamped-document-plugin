@@ -21,6 +21,7 @@ import design.knowledge.stamp.adoc.git.GitRepo;
 import design.knowledge.stamp.adoc.model.Annotation;
 import design.knowledge.stamp.adoc.model.KonceptRef;
 import design.knowledge.stamp.adoc.model.LineRange;
+import dev.ikm.komet.terms.KometConcept;
 import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.common.id.PublicIds;
 import dev.ikm.tinkar.common.service.PrimitiveData;
@@ -38,7 +39,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import network.ike.foundation.ike.bindings.IkeConcept;
 import network.ike.komet.document.Span;
 import network.ike.komet.document.SegmentNarrative;
 
@@ -133,7 +133,7 @@ public final class DocumentNarratives {
         if (loaded.isEmpty()) {
             return List.of();
         }
-        long notClinical = IkeConcept.NOT_CLINICAL.nid();
+        long notClinical = KometConcept.NOT_CLINICAL.nid();
         List<Span> spans = new ArrayList<>();
         for (List<GitDocumentMaterializer.StoredSentence> block : loaded.get().sentences().values()) {
             for (GitDocumentMaterializer.StoredSentence sentence : block) {
@@ -201,7 +201,7 @@ public final class DocumentNarratives {
                 }
             }
         }
-        KonceptRef meaning = new KonceptRef(IkeConcept.NOT_CLINICAL.publicId().asUuidArray()[0], "Not clinical");
+        KonceptRef meaning = new KonceptRef(KometConcept.NOT_CLINICAL.publicId().asUuidArray()[0], "Not clinical");
         List<Annotation> annotations = new ArrayList<>();
         for (Span mark : marks) {
             List<LineRange.Fragment> fragments = new ArrayList<>();

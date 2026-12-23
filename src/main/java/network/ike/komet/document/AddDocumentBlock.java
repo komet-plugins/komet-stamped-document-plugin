@@ -20,6 +20,7 @@ import dev.ikm.komet.actions.KometAction;
 import dev.ikm.komet.actions.KometActionInput;
 import dev.ikm.komet.actions.KometActionResult;
 import dev.ikm.komet.terms.KometConcept;
+import dev.ikm.komet.terms.KometPattern;
 import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.common.id.PublicIds;
 import dev.ikm.tinkar.common.service.PrimitiveData;
@@ -32,7 +33,6 @@ import dev.ikm.tinkar.entity.SemanticEntityVersion;
 import dev.ikm.tinkar.terms.ConceptFacade;
 import dev.ikm.tinkar.terms.EntityFacade;
 import dev.ikm.tinkar.terms.EntityProxy;
-import network.ike.foundation.ike.bindings.IkePattern;
 import network.ike.komet.document.surface.DocumentVocabulary;
 import org.eclipse.collections.api.factory.Lists;
 
@@ -102,7 +102,7 @@ public final class AddDocumentBlock implements KometAction {
         // the document's root stands for its header: a new block after it is the first after the title, as a new document needs
         boolean root = entity instanceof SemanticEntity<?> vertex && VertexReader.isDocumentPattern(vertex.patternNid())
                 && vertex.referencedComponentNid() == vertex.patternNid();
-        if (!(entity instanceof SemanticEntity<?> semantic) || (semantic.patternNid() != IkePattern.DOCUMENT_BLOCK_PATTERN.nid()
+        if (!(entity instanceof SemanticEntity<?> semantic) || (semantic.patternNid() != KometPattern.DOCUMENT_BLOCK_PATTERN.nid()
                 && !(VertexReader.isDocumentPattern(semantic.patternNid()) && semantic.referencedComponentNid() != semantic.patternNid()) && !root)) {
             return KometActionResult.refused(input, "The subject is not a block of a document.");
         }

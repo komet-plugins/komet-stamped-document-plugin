@@ -28,6 +28,7 @@ import design.knowledge.stamp.adoc.model.AnnotationTarget;
 import design.knowledge.stamp.adoc.model.CommitEvent;
 import design.knowledge.stamp.adoc.model.LineId;
 import design.knowledge.stamp.adoc.model.StampHistory;
+import dev.ikm.komet.terms.KometPattern;
 import dev.ikm.tinkar.common.id.LongIdList;
 import dev.ikm.tinkar.common.id.LongIds;
 import dev.ikm.tinkar.common.id.PublicId;
@@ -48,7 +49,6 @@ import dev.ikm.tinkar.terms.EntityProxy.Concept;
 import dev.ikm.tinkar.terms.EntityProxy.Semantic;
 import dev.ikm.tinkar.terms.PatternFacade;
 import dev.ikm.tinkar.terms.State;
-import network.ike.foundation.ike.bindings.IkePattern;
 import network.ike.komet.document.surface.DocumentVocabulary;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -243,26 +243,26 @@ public final class GitDocumentMaterializer {
                         anchorWritten = true;
                     }
                     for (CommitEvent.Line line : contentRecorded ? List.<CommitEvent.Line>of() : event.introduced()) {
-                        writer.semantic(lineProxy(adapter, line.id()), IkePattern.PROSE_ELEMENT_PATTERN.publicId(), anchor.publicId(), line.text());
+                        writer.semantic(lineProxy(adapter, line.id()), KometPattern.PROSE_ELEMENT_PATTERN.publicId(), anchor.publicId(), line.text());
                         lines++;
                     }
                     for (CommitEvent.Line line : contentRecorded ? List.<CommitEvent.Line>of() : event.retexted()) {
-                        writer.semantic(lineProxy(adapter, line.id()), IkePattern.PROSE_ELEMENT_PATTERN.publicId(), anchor.publicId(), line.text());
+                        writer.semantic(lineProxy(adapter, line.id()), KometPattern.PROSE_ELEMENT_PATTERN.publicId(), anchor.publicId(), line.text());
                     }
                     if (now != null && !contentRecorded) {
                         long[] nids = new long[event.manifest().size()];
                         for (int i = 0; i < nids.length; i++) {
                             nids[i] = lineNid(adapter, event.manifest().get(i));
                         }
-                        writer.semantic(manifest, IkePattern.JOURNAL_MANIFEST_PATTERN.publicId(), anchor.publicId(), LongIds.list.of(nids));
-                        writer.semantic(source, IkePattern.GIT_SOURCE_PATTERN.publicId(), anchor.publicId(), event.pathAtCommit(), event.commit().sha());
+                        writer.semantic(manifest, KometPattern.JOURNAL_MANIFEST_PATTERN.publicId(), anchor.publicId(), LongIds.list.of(nids));
+                        writer.semantic(source, KometPattern.GIT_SOURCE_PATTERN.publicId(), anchor.publicId(), event.pathAtCommit(), event.commit().sha());
                         if (!Arrays.equals(now.attributes, structure.attributes)) {
-                            writer.semantic(attributes, IkePattern.ASCIIDOC_DOCUMENT_ATTRIBUTES_PATTERN.publicId(), anchor.publicId(), (Object[]) now.attributes);
+                            writer.semantic(attributes, KometPattern.ASCIIDOC_DOCUMENT_ATTRIBUTES_PATTERN.publicId(), anchor.publicId(), (Object[]) now.attributes);
                         }
                         for (Map.Entry<String, Written> e : now.blocks.entrySet()) {
                             Written last = structure.blocks.get(e.getKey());
                             if (last == null || !last.signature.equals(e.getValue().signature)) {
-                                writer.semantic(e.getValue().proxy, IkePattern.DOCUMENT_BLOCK_PATTERN.publicId(), anchor.publicId(), e.getValue().fields);
+                                writer.semantic(e.getValue().proxy, KometPattern.DOCUMENT_BLOCK_PATTERN.publicId(), anchor.publicId(), e.getValue().fields);
                                 blocks++;
                             }
                         }
@@ -293,7 +293,7 @@ public final class GitDocumentMaterializer {
                         for (int j = 0; j < nids.length; j++) {
                             nids[j] = lineNid(adapter, a.lines().get(j));
                         }
-                        writer.semantic(proxy, IkePattern.ANNOTATION_PATTERN.publicId(), anchor.publicId(),
+                        writer.semantic(proxy, KometPattern.ANNOTATION_PATTERN.publicId(), anchor.publicId(),
                                 meaning.get(), EntityProxy.make(reviewedStampNid(source, a.reviewedSha())),
                                 LongIds.list.of(nids), a.text(), "");
                         annotations++;
@@ -312,7 +312,7 @@ public final class GitDocumentMaterializer {
                     try (StampedWriter writer = StampedWriter.open("git-retire " + event.commit().sha().substring(0, 7), State.INACTIVE,
                             stamp.time(), stamp.author(), stamp.module(), stamp.path())) {
                         for (LineId id : event.retired()) {
-                            writer.semantic(lineProxy(adapter, id), IkePattern.PROSE_ELEMENT_PATTERN.publicId(), anchor.publicId(), lastText.getOrDefault(id, ""));
+                            writer.semantic(lineProxy(adapter, id), KometPattern.PROSE_ELEMENT_PATTERN.publicId(), anchor.publicId(), lastText.getOrDefault(id, ""));
                         }
                         for (Retirement r : retirements) {
                             writer.semantic(r.written.proxy, r.written.pattern.publicId(), r.written.referenced == null ? anchor.publicId() : r.written.referenced, r.written.fields);
@@ -918,7 +918,7 @@ public final class GitDocumentMaterializer {
                             + manifest.get((block.headingLine() > 0 ? block.headingLine() : block.firstLine()) - 1).key();
             keys.put(block, key);
             Semantic proxy = Semantic.make(PublicIds.of(Uuid5.of(GitIdentityAdapter.NAMESPACE, key)));
-            long nid = EntityService.get().nidForSemantic(IkePattern.DOCUMENT_BLOCK_PATTERN.publicId(), proxy.publicId());
+            long nid = EntityService.get().nidForSemantic(KometPattern.DOCUMENT_BLOCK_PATTERN.publicId(), proxy.publicId());
             nids.put(block, nid);
             if (!block.anchor().isEmpty()) {
                 anchors.put(block.anchor(), nid);
@@ -942,7 +942,7 @@ public final class GitDocumentMaterializer {
             String signature = block.kind() + "|" + block.level() + "|" + block.title() + "|" + block.parameters() + "|" + Arrays.toString(memberNids);
             String key = keys.get(block);
             snapshot.blocks.put(key, new Written(Semantic.make(PublicIds.of(Uuid5.of(GitIdentityAdapter.NAMESPACE, key))),
-                    IkePattern.DOCUMENT_BLOCK_PATTERN, null, fields, signature));
+                    KometPattern.DOCUMENT_BLOCK_PATTERN, null, fields, signature));
         }
         for (Reference reference : doc.references()) {
             LineId lineId = manifest.get(reference.line() - 1);
@@ -961,7 +961,7 @@ public final class GitDocumentMaterializer {
         Set<String> shas = new HashSet<>();
         long anchorNid = EntityService.get().nidForPublicId(anchor.publicId());
         for (SemanticEntity<SemanticEntityVersion> source : EntityService.get()
-                .semanticsForComponentOfPattern(anchorNid, IkePattern.GIT_SOURCE_PATTERN.nid()).toList()) {
+                .semanticsForComponentOfPattern(anchorNid, KometPattern.GIT_SOURCE_PATTERN.nid()).toList()) {
             for (SemanticEntityVersion v : source.versions()) {
                 if (v.time() != Long.MAX_VALUE && v.fieldValues().size() > 1) {
                     shas.add(String.valueOf(v.fieldValues().get(1)));
@@ -976,7 +976,7 @@ public final class GitDocumentMaterializer {
      * not seen the line, as a store keyed by pattern requires (IKE-Network/ike-issues#1313).
      */
     static long lineNid(GitIdentityAdapter adapter, LineId id) {
-        return EntityService.get().nidForSemantic(IkePattern.PROSE_ELEMENT_PATTERN.publicId(), lineProxy(adapter, id).publicId());
+        return EntityService.get().nidForSemantic(KometPattern.PROSE_ELEMENT_PATTERN.publicId(), lineProxy(adapter, id).publicId());
     }
 
         static Semantic lineProxy(GitIdentityAdapter adapter, LineId id) {
@@ -1243,7 +1243,7 @@ public final class GitDocumentMaterializer {
         }
         long anchorNid = EntityService.get().nidForPublicId(anchor);
         List<SemanticEntity<SemanticEntityVersion>> manifests = EntityService.get()
-                .semanticsForComponentOfPattern(anchorNid, IkePattern.JOURNAL_MANIFEST_PATTERN.nid()).toList();
+                .semanticsForComponentOfPattern(anchorNid, KometPattern.JOURNAL_MANIFEST_PATTERN.nid()).toList();
         if (manifests.isEmpty()) {
             return Optional.empty();
         }
@@ -1255,7 +1255,7 @@ public final class GitDocumentMaterializer {
         Map<Long, List<StoredAnnotation>> annotated = annotationsByElement(anchorNid);
         String commit = "";
         for (SemanticEntity<SemanticEntityVersion> s : EntityService.get()
-                .semanticsForComponentOfPattern(anchorNid, IkePattern.GIT_SOURCE_PATTERN.nid()).toList()) {
+                .semanticsForComponentOfPattern(anchorNid, KometPattern.GIT_SOURCE_PATTERN.nid()).toList()) {
             SemanticEntityVersion v = latest(s);
             if (v != null) {
                 commit = String.valueOf(v.fieldValues().get(1));
@@ -1300,7 +1300,7 @@ public final class GitDocumentMaterializer {
         }
         List<String> attributes = new ArrayList<>();
         for (SemanticEntity<SemanticEntityVersion> s : EntityService.get()
-                .semanticsForComponentOfPattern(anchorNid, IkePattern.ASCIIDOC_DOCUMENT_ATTRIBUTES_PATTERN.nid()).toList()) {
+                .semanticsForComponentOfPattern(anchorNid, KometPattern.ASCIIDOC_DOCUMENT_ATTRIBUTES_PATTERN.nid()).toList()) {
             SemanticEntityVersion v = latest(s);
             if (v != null) {
                 attributes.clear();
@@ -1316,7 +1316,7 @@ public final class GitDocumentMaterializer {
         Map<Long, StoredBlock> blocks = new LinkedHashMap<>();
         StoredBlock root = null;
         for (SemanticEntity<SemanticEntityVersion> s : EntityService.get()
-                .semanticsForComponentOfPattern(anchorNid, IkePattern.DOCUMENT_BLOCK_PATTERN.nid()).toList()) {
+                .semanticsForComponentOfPattern(anchorNid, KometPattern.DOCUMENT_BLOCK_PATTERN.nid()).toList()) {
             SemanticEntityVersion v = latest(s, pending);
             if (v == null || v.state() != State.ACTIVE) {
                 continue;
@@ -1396,7 +1396,7 @@ public final class GitDocumentMaterializer {
         long anchorNid = EntityService.get().nidForPublicId(anchor);
         String path = null;
         for (SemanticEntity<SemanticEntityVersion> source : EntityService.get()
-                .semanticsForComponentOfPattern(anchorNid, IkePattern.GIT_SOURCE_PATTERN.nid()).toList()) {
+                .semanticsForComponentOfPattern(anchorNid, KometPattern.GIT_SOURCE_PATTERN.nid()).toList()) {
             SemanticEntityVersion latest = latest(source);
             if (latest != null) {
                 path = String.valueOf(latest.fieldValues().get(0));
@@ -1501,11 +1501,11 @@ public final class GitDocumentMaterializer {
     /** Every document the store holds, superseded or not. */
     private static List<Listed> allListed() {
         List<Listed> all = new ArrayList<>();
-        if (DocumentVocabulary.entityAbsent(IkePattern.GIT_SOURCE_PATTERN)) {
+        if (DocumentVocabulary.entityAbsent(KometPattern.GIT_SOURCE_PATTERN)) {
             return all;
         }
         dev.ikm.tinkar.coordinate.view.calculator.ViewCalculator view = dev.ikm.tinkar.coordinate.Calculators.View.Default();
-        EntityService.get().semanticsOfPattern(IkePattern.GIT_SOURCE_PATTERN.nid()).forEach(s -> {
+        EntityService.get().semanticsOfPattern(KometPattern.GIT_SOURCE_PATTERN.nid()).forEach(s -> {
             SemanticEntityVersion latest = latest(s);
             if (latest == null) {
                 return;
@@ -1609,9 +1609,9 @@ public final class GitDocumentMaterializer {
     static String lineText(SemanticEntityVersion version) {
         Object value = version.fieldValues().isEmpty() ? null : version.fieldValues().get(0);
         if (value instanceof dev.ikm.tinkar.entity.graph.EntityVertex vertex) {
-            Object source = vertex.properties().get(network.ike.foundation.ike.bindings.IkeConcept.LINE_SOURCE.nid());
+            Object source = vertex.properties().get(dev.ikm.komet.terms.KometConcept.LINE_SOURCE.nid());
             if (source == null) {                                // a sentence or an inline element: its Text (#1313)
-                source = vertex.properties().get(network.ike.foundation.ike.bindings.IkeConcept.SEGMENT_TEXT.nid());
+                source = vertex.properties().get(dev.ikm.komet.terms.KometConcept.SEGMENT_TEXT.nid());
             }
             return source == null ? "" : String.valueOf(source);
         }
@@ -1636,7 +1636,7 @@ public final class GitDocumentMaterializer {
         record Seen(StoredAnnotation annotation, long element) { }
         List<Seen> seen = new ArrayList<>();
         for (SemanticEntity<SemanticEntityVersion> a : EntityService.get()
-                .semanticsForComponentOfPattern(anchorNid, IkePattern.ANNOTATION_PATTERN.nid()).toList()) {
+                .semanticsForComponentOfPattern(anchorNid, KometPattern.ANNOTATION_PATTERN.nid()).toList()) {
             SemanticEntityVersion v = latest(a);
             if (v == null) {
                 continue;
@@ -1715,7 +1715,7 @@ public final class GitDocumentMaterializer {
             return Optional.empty();                                   // a removed document has no commits here
         }
         for (SemanticEntity<SemanticEntityVersion> source : EntityService.get()
-                .semanticsForComponentOfPattern(PrimitiveData.nid(anchor), IkePattern.GIT_SOURCE_PATTERN.nid()).toList()) {
+                .semanticsForComponentOfPattern(PrimitiveData.nid(anchor), KometPattern.GIT_SOURCE_PATTERN.nid()).toList()) {
             for (SemanticEntityVersion version : source.versions()) {
                 if (!version.canceled() && sha.equals(String.valueOf(version.fieldValues().get(1)))) {
                     return Optional.of(version.stamp());

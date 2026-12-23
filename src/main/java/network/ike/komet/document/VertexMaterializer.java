@@ -31,6 +31,8 @@ import design.knowledge.stamp.adoc.model.AnnotationTarget;
 import design.knowledge.stamp.adoc.model.LineId;
 import design.knowledge.stamp.adoc.model.SegmentId;
 import design.knowledge.stamp.adoc.model.StampHistory;
+import dev.ikm.komet.terms.KometConcept;
+import dev.ikm.komet.terms.KometPattern;
 import dev.ikm.tinkar.common.id.LongIdList;
 import dev.ikm.tinkar.common.id.LongIds;
 import dev.ikm.tinkar.common.id.PublicId;
@@ -53,8 +55,6 @@ import dev.ikm.tinkar.terms.EntityProxy.Semantic;
 import dev.ikm.tinkar.terms.KernelConcept;
 import dev.ikm.tinkar.terms.PatternFacade;
 import dev.ikm.tinkar.terms.State;
-import network.ike.foundation.ike.bindings.IkeConcept;
-import network.ike.foundation.ike.bindings.IkePattern;
 import org.eclipse.collections.api.map.primitive.MutableLongObjectMap;
 import org.eclipse.collections.impl.factory.primitive.LongObjectMaps;
 import org.slf4j.Logger;
@@ -118,8 +118,8 @@ public final class VertexMaterializer {
     }
 
     /** The terms the vertex model writes with, which a store built from an older starter set lacks. */
-    private static final List<EntityFacade> TERMS = List.of(IkeConcept.DOCUMENT_VERTEX, IkeConcept.DOCUMENT_VERTEX_VALUE,
-            IkeConcept.LINE_SOURCE, IkeConcept.DOCUMENT_STRUCTURE, KernelConcept.VERTEX_FIELD, KernelConcept.FILE_MODULE);
+    private static final List<EntityFacade> TERMS = List.of(KometConcept.DOCUMENT_VERTEX, KometConcept.DOCUMENT_VERTEX_VALUE,
+            KometConcept.LINE_SOURCE, KometConcept.DOCUMENT_STRUCTURE, KernelConcept.VERTEX_FIELD, KernelConcept.FILE_MODULE);
 
     /**
      * The vertex model's terms the open store lacks: none in a store built from the current IKE
@@ -166,8 +166,8 @@ public final class VertexMaterializer {
     enum Kind { ROOT, BLOCK, LINE, REFERENCE, SENTENCE, INLINE }
 
     /** The terms sentences and inline elements are written with; a store without them gets lines and blocks only. */
-    private static final List<EntityFacade> SEGMENT_TERMS = List.of(IkeConcept.SENTENCE, IkeConcept.BLOCK_CONTENT, IkeConcept.SEGMENT_TEXT,
-            IkeConcept.EMPHASIS, IkeConcept.INLINE_ROLE);
+    private static final List<EntityFacade> SEGMENT_TERMS = List.of(KometConcept.SENTENCE, KometConcept.BLOCK_CONTENT, KometConcept.SEGMENT_TEXT,
+            KometConcept.EMPHASIS, KometConcept.INLINE_ROLE);
 
     /** @return whether the open store holds the terms for sentences and inline elements */
     public static boolean segmentsAvailable() {
@@ -333,8 +333,8 @@ public final class VertexMaterializer {
                 List<GitDocumentMaterializer.Narration> narrated = new ArrayList<>();
                 try (StampedWriter writer = stamp.openWriter("git-vertices " + event.commit().sha().substring(0, 7))) {
                     if (!patternWritten) {
-                        writer.pattern(patternId, IkeConcept.DOCUMENT_VERTEX, IkeConcept.DOCUMENT_STRUCTURE,
-                                StampedWriter.field(IkeConcept.DOCUMENT_VERTEX_VALUE, IkeConcept.DOCUMENT_STRUCTURE, KernelConcept.VERTEX_FIELD));
+                        writer.pattern(patternId, KometConcept.DOCUMENT_VERTEX, KometConcept.DOCUMENT_STRUCTURE,
+                                StampedWriter.field(KometConcept.DOCUMENT_VERTEX_VALUE, KometConcept.DOCUMENT_STRUCTURE, KernelConcept.VERTEX_FIELD));
                         writer.fullyQualifiedName(patternId, name);
                         patternWritten = true;
                     }
@@ -354,10 +354,10 @@ public final class VertexMaterializer {
                                 }
                             }
                         }
-                        writer.semantic(source.publicId(), IkePattern.GIT_SOURCE_PATTERN.publicId(), root.publicId(),
+                        writer.semantic(source.publicId(), KometPattern.GIT_SOURCE_PATTERN.publicId(), root.publicId(),
                                 event.pathAtCommit(), event.commit().sha());
                     } else if (moved && !contentRecorded) {
-                        writer.semantic(source.publicId(), IkePattern.GIT_SOURCE_PATTERN.publicId(), root.publicId(),
+                        writer.semantic(source.publicId(), KometPattern.GIT_SOURCE_PATTERN.publicId(), root.publicId(),
                                 event.pathAtCommit(), event.commit().sha());
                     }
                     for (int i = 0; i < event.annotations().size(); i++) {
@@ -386,7 +386,7 @@ public final class VertexMaterializer {
                         for (int j = 0; j < judged.size(); j++) {
                             nids[a.lines().size() + j] = EntityService.get().nidForSemantic(patternId, semantic(segmentKey(judged.get(j))).publicId());
                         }
-                        writer.semantic(proxy.publicId(), IkePattern.ANNOTATION_PATTERN.publicId(), root.publicId(),
+                        writer.semantic(proxy.publicId(), KometPattern.ANNOTATION_PATTERN.publicId(), root.publicId(),
                                 meaning.get(), EntityProxy.make(GitDocumentMaterializer.reviewedStampNid(source, a.reviewedSha())),
                                 LongIds.list.of(nids), a.text(), StampedDocumentTerms.textRange(a.lines().size(), fragments));
                         annotations++;
@@ -513,8 +513,8 @@ public final class VertexMaterializer {
         int references = 0;
         try (StampedWriter writer = stamp.openWriter("file-version " + path)) {
             if (!patternWritten) {
-                writer.pattern(patternId, IkeConcept.DOCUMENT_VERTEX, IkeConcept.DOCUMENT_STRUCTURE,
-                        StampedWriter.field(IkeConcept.DOCUMENT_VERTEX_VALUE, IkeConcept.DOCUMENT_STRUCTURE, KernelConcept.VERTEX_FIELD));
+                writer.pattern(patternId, KometConcept.DOCUMENT_VERTEX, KometConcept.DOCUMENT_STRUCTURE,
+                        StampedWriter.field(KometConcept.DOCUMENT_VERTEX_VALUE, KometConcept.DOCUMENT_STRUCTURE, KernelConcept.VERTEX_FIELD));
                 writer.fullyQualifiedName(patternId, name);
             }
             for (Written vertex : now.values()) {
@@ -526,7 +526,7 @@ public final class VertexMaterializer {
                     case SENTENCE, INLINE -> { }
                 }
             }
-            writer.semantic(source.publicId(), IkePattern.GIT_SOURCE_PATTERN.publicId(), rootVertex.publicId(), path, revision);
+            writer.semantic(source.publicId(), KometPattern.GIT_SOURCE_PATTERN.publicId(), rootVertex.publicId(), path, revision);
             writer.commit();
         }
         LOG.info("Read {} as one version of '{}', from a folder without git: {} line(s), {} block(s)", path, name, written, blocks);
@@ -629,8 +629,8 @@ public final class VertexMaterializer {
         }
         try (StampedWriter writer = StampedWriter.open("kept-here-pattern " + path, State.ACTIVE, time, author, module,
                 KernelConcept.DEVELOPMENT_PATH)) {
-            writer.pattern(patternId, IkeConcept.DOCUMENT_VERTEX, IkeConcept.DOCUMENT_STRUCTURE,
-                    StampedWriter.field(IkeConcept.DOCUMENT_VERTEX_VALUE, IkeConcept.DOCUMENT_STRUCTURE, KernelConcept.VERTEX_FIELD));
+            writer.pattern(patternId, KometConcept.DOCUMENT_VERTEX, KometConcept.DOCUMENT_STRUCTURE,
+                    StampedWriter.field(KometConcept.DOCUMENT_VERTEX_VALUE, KometConcept.DOCUMENT_STRUCTURE, KernelConcept.VERTEX_FIELD));
             writer.fullyQualifiedName(patternId, title);
             writer.commit();
         }
@@ -649,7 +649,7 @@ public final class VertexMaterializer {
             for (Written vertex : own) {
                 writer.semantic(vertex.proxy().publicId(), patternId, vertex.referenced(), vertex.value());
             }
-            writer.semantic(source.publicId(), IkePattern.GIT_SOURCE_PATTERN.publicId(), rootVertex.publicId(), path, revision);
+            writer.semantic(source.publicId(), KometPattern.GIT_SOURCE_PATTERN.publicId(), rootVertex.publicId(), path, revision);
             writer.commit();
         }
         LOG.info("Wrote '{}' as a document kept only in this knowledge base, identity {}: {} line(s), {} block(s), {} line writer(s)",
@@ -771,9 +771,9 @@ public final class VertexMaterializer {
         for (Block block : doc.blocks()) {
             String key = blockKeys.get(block);
             Map<ConceptFacade, Object> properties = ownProperties(doc, block);
-            properties.put(IkeConcept.DOCUMENT_ELEMENT_MEMBERS, ordered(members.get(block)));
+            properties.put(KometConcept.DOCUMENT_ELEMENT_MEMBERS, ordered(members.get(block)));
             if (plan != null && plan.content().containsKey(block)) {
-                properties.put(IkeConcept.BLOCK_CONTENT, ordered(plan.content().get(block)));
+                properties.put(KometConcept.BLOCK_CONTENT, ordered(plan.content().get(block)));
             }
             boolean isRoot = block.kind() == Block.Kind.DOCUMENT;
             vertices.put(key, vertex(key, isRoot ? patternId : root.publicId(), AsciiDocModelTerms.kind(block.kind()), properties,
@@ -788,7 +788,7 @@ public final class VertexMaterializer {
                 for (Reference reference : onLine) {
                     refs.add(new long[] {reference.index(), nid.apply(referenceKey(manifest, reference))});
                 }
-                properties.put(IkeConcept.DOCUMENT_ELEMENT_MEMBERS, ordered(refs));
+                properties.put(KometConcept.DOCUMENT_ELEMENT_MEMBERS, ordered(refs));
             }
             String key = lineKey(manifest, line);
             vertices.put(key, vertex(key, root.publicId(), role.meaning(), properties, Kind.LINE));
@@ -863,21 +863,21 @@ public final class VertexMaterializer {
         void write(Semantic root, Map<String, Written> vertices) {
             for (int s = 0; s < found.sentences().size(); s++) {
                 Map<ConceptFacade, Object> properties = new LinkedHashMap<>();
-                properties.put(IkeConcept.SEGMENT_TEXT, found.sentences().get(s).text());
+                properties.put(KometConcept.SEGMENT_TEXT, found.sentences().get(s).text());
                 List<long[]> members = nested.get(-1 - s);
                 if (members != null) {
-                    properties.put(IkeConcept.DOCUMENT_ELEMENT_MEMBERS, ordered(members));
+                    properties.put(KometConcept.DOCUMENT_ELEMENT_MEMBERS, ordered(members));
                 }
-                vertices.put(sentenceKeys.get(s), vertex(sentenceKeys.get(s), root.publicId(), IkeConcept.SENTENCE, properties, Kind.SENTENCE));
+                vertices.put(sentenceKeys.get(s), vertex(sentenceKeys.get(s), root.publicId(), KometConcept.SENTENCE, properties, Kind.SENTENCE));
             }
             for (int i = 0; i < found.inlines().size(); i++) {
                 Segmenter.Inline inline = found.inlines().get(i);
                 Map<ConceptFacade, Object> properties = inlineProperties(inline);
                 if (nested.containsKey(i)) {
-                    properties.put(IkeConcept.DOCUMENT_ELEMENT_MEMBERS, ordered(nested.get(i)));
+                    properties.put(KometConcept.DOCUMENT_ELEMENT_MEMBERS, ordered(nested.get(i)));
                 }
                 if (notes.containsKey(i)) {
-                    properties.put(IkeConcept.BLOCK_CONTENT, ordered(notes.get(i)));
+                    properties.put(KometConcept.BLOCK_CONTENT, ordered(notes.get(i)));
                 }
                 vertices.put(inlineKeys.get(i), vertex(inlineKeys.get(i), root.publicId(), inlineMeaning(inline.element()), properties,
                         Kind.INLINE));
@@ -893,37 +893,37 @@ public final class VertexMaterializer {
     /** An inline element's meaning: the inline references reuse the AsciiDoc reference concepts. */
     static ConceptFacade inlineMeaning(InlineMarkup.Element element) {
         return switch (element) {
-            case EMPHASIS -> IkeConcept.EMPHASIS;
-            case STRONG -> IkeConcept.STRONG;
-            case MONOSPACE -> IkeConcept.MONOSPACE;
-            case HIGHLIGHT -> IkeConcept.HIGHLIGHT;
-            case SUPERSCRIPT -> IkeConcept.SUPERSCRIPT;
-            case SUBSCRIPT -> IkeConcept.SUBSCRIPT;
-            case QUOTATION -> IkeConcept.QUOTATION;
-            case PHRASE -> IkeConcept.PHRASE;
-            case LINE_BREAK -> IkeConcept.LINE_BREAK;
-            case ANCHOR -> IkeConcept.INLINE_ANCHOR;
-            case ATTRIBUTE_REFERENCE -> IkeConcept.ATTRIBUTE_REFERENCE;
-            case CROSS_REFERENCE -> IkeConcept.ASCIIDOC_CROSS_REFERENCE;
-            case LINK -> IkeConcept.ASCIIDOC_LINK;
-            case INDEX_TERM -> IkeConcept.ASCIIDOC_INDEX_TERM_REFERENCE;
-            case FOOTNOTE -> IkeConcept.ASCIIDOC_FOOTNOTE;
-            case TEXT -> IkeConcept.INLINE_ELEMENT;
+            case EMPHASIS -> KometConcept.EMPHASIS;
+            case STRONG -> KometConcept.STRONG;
+            case MONOSPACE -> KometConcept.MONOSPACE;
+            case HIGHLIGHT -> KometConcept.HIGHLIGHT;
+            case SUPERSCRIPT -> KometConcept.SUPERSCRIPT;
+            case SUBSCRIPT -> KometConcept.SUBSCRIPT;
+            case QUOTATION -> KometConcept.QUOTATION;
+            case PHRASE -> KometConcept.PHRASE;
+            case LINE_BREAK -> KometConcept.LINE_BREAK;
+            case ANCHOR -> KometConcept.INLINE_ANCHOR;
+            case ATTRIBUTE_REFERENCE -> KometConcept.ATTRIBUTE_REFERENCE;
+            case CROSS_REFERENCE -> KometConcept.ASCIIDOC_CROSS_REFERENCE;
+            case LINK -> KometConcept.ASCIIDOC_LINK;
+            case INDEX_TERM -> KometConcept.ASCIIDOC_INDEX_TERM_REFERENCE;
+            case FOOTNOTE -> KometConcept.ASCIIDOC_FOOTNOTE;
+            case TEXT -> KometConcept.INLINE_ELEMENT;
         };
     }
 
     /** An inline element's Text and the attributes its kind carries, keyed by concept. */
     static Map<ConceptFacade, Object> inlineProperties(Segmenter.Inline inline) {
         Map<ConceptFacade, Object> properties = new LinkedHashMap<>();
-        properties.put(IkeConcept.SEGMENT_TEXT, inline.text());
+        properties.put(KometConcept.SEGMENT_TEXT, inline.text());
         Map<String, String> attributes = inline.span().attributes();
-        putIfPresent(properties, IkeConcept.ASCIIDOC_REFERENCE_TARGET, attributes.getOrDefault("linkend", attributes.get("href")));
-        putIfPresent(properties, IkeConcept.ASCIIDOC_TERM_TEXT, attributes.get("primary"));
-        putIfPresent(properties, IkeConcept.SECONDARY_TERM, attributes.get("secondary"));
-        putIfPresent(properties, IkeConcept.TERTIARY_TERM, attributes.get("tertiary"));
-        putIfPresent(properties, IkeConcept.ANCHOR_ID, attributes.get("id"));
-        putIfPresent(properties, IkeConcept.ASCIIDOC_ATTRIBUTE_NAME, attributes.get("name"));
-        putIfPresent(properties, IkeConcept.INLINE_ROLE, attributes.get("role"));
+        putIfPresent(properties, KometConcept.ASCIIDOC_REFERENCE_TARGET, attributes.getOrDefault("linkend", attributes.get("href")));
+        putIfPresent(properties, KometConcept.ASCIIDOC_TERM_TEXT, attributes.get("primary"));
+        putIfPresent(properties, KometConcept.SECONDARY_TERM, attributes.get("secondary"));
+        putIfPresent(properties, KometConcept.TERTIARY_TERM, attributes.get("tertiary"));
+        putIfPresent(properties, KometConcept.ANCHOR_ID, attributes.get("id"));
+        putIfPresent(properties, KometConcept.ASCIIDOC_ATTRIBUTE_NAME, attributes.get("name"));
+        putIfPresent(properties, KometConcept.INLINE_ROLE, attributes.get("role"));
         return properties;
     }
 
@@ -1047,9 +1047,9 @@ public final class VertexMaterializer {
         Map<ConceptFacade, Object> properties = new LinkedHashMap<>();
         if (block.kind() == Block.Kind.DOCUMENT) {
             if (doc.title() != null && !doc.title().isBlank()) {
-                properties.put(IkeConcept.DOCUMENT_ELEMENT_TITLE, doc.title());
+                properties.put(KometConcept.DOCUMENT_ELEMENT_TITLE, doc.title());
             }
-            long[] meanings = fieldMeanings(IkePattern.ASCIIDOC_DOCUMENT_ATTRIBUTES_PATTERN);
+            long[] meanings = fieldMeanings(KometPattern.ASCIIDOC_DOCUMENT_ATTRIBUTES_PATTERN);
             for (int i = 0; i < AsciiDocModelTerms.TOPIC_ATTRIBUTES.size() && i + 1 < meanings.length; i++) {
                 String value = doc.attribute(AsciiDocModelTerms.TOPIC_ATTRIBUTES.get(i)).orElse("");
                 if (!value.isEmpty()) {
@@ -1059,13 +1059,13 @@ public final class VertexMaterializer {
             return properties;
         }
         if (block.kind() == Block.Kind.SECTION || block.kind() == Block.Kind.LIST || block.level() != 0) {
-            properties.put(IkeConcept.DOCUMENT_ELEMENT_LEVEL, block.level());
+            properties.put(KometConcept.DOCUMENT_ELEMENT_LEVEL, block.level());
         }
         if (!block.title().isEmpty()) {
-            properties.put(IkeConcept.DOCUMENT_ELEMENT_TITLE, block.title());
+            properties.put(KometConcept.DOCUMENT_ELEMENT_TITLE, block.title());
         }
         if (!block.parameters().isEmpty()) {
-            properties.put(IkeConcept.DOCUMENT_ELEMENT_PARAMETERS, block.parameters());
+            properties.put(KometConcept.DOCUMENT_ELEMENT_PARAMETERS, block.parameters());
         }
         return properties;
     }
@@ -1079,15 +1079,15 @@ public final class VertexMaterializer {
      */
     static java.util.Set<Long> ownPropertyMeanings(Block.Kind kind) {
         java.util.Set<Long> meanings = new java.util.HashSet<>();
-        meanings.add(IkeConcept.DOCUMENT_ELEMENT_TITLE.nid());
+        meanings.add(KometConcept.DOCUMENT_ELEMENT_TITLE.nid());
         if (kind == Block.Kind.DOCUMENT) {
-            long[] fields = fieldMeanings(IkePattern.ASCIIDOC_DOCUMENT_ATTRIBUTES_PATTERN);
+            long[] fields = fieldMeanings(KometPattern.ASCIIDOC_DOCUMENT_ATTRIBUTES_PATTERN);
             for (int i = 1; i < fields.length; i++) {
                 meanings.add(fields[i]);
             }
         } else {
-            meanings.add(IkeConcept.DOCUMENT_ELEMENT_LEVEL.nid());
-            meanings.add(IkeConcept.DOCUMENT_ELEMENT_PARAMETERS.nid());
+            meanings.add(KometConcept.DOCUMENT_ELEMENT_LEVEL.nid());
+            meanings.add(KometConcept.DOCUMENT_ELEMENT_PARAMETERS.nid());
         }
         return meanings;
     }
@@ -1114,7 +1114,7 @@ public final class VertexMaterializer {
 
     private static long patternMeaning(PatternFacade pattern) {
         PatternEntityVersion version = latestPattern(pattern.nid());
-        return version == null ? IkeConcept.DOCUMENT_ELEMENT.nid() : version.semanticMeaningNid();
+        return version == null ? KometConcept.DOCUMENT_ELEMENT.nid() : version.semanticMeaningNid();
     }
 
     private static PatternEntityVersion latestPattern(long patternNid) {
@@ -1147,16 +1147,16 @@ public final class VertexMaterializer {
         int compared = 0;
         int differing = 0;
         for (Written vertex : derived.values()) {
-            Object text = vertex.value().properties().get(IkeConcept.SEGMENT_TEXT.nid());
-            Object content = vertex.value().properties().get(IkeConcept.BLOCK_CONTENT.nid());
+            Object text = vertex.value().properties().get(KometConcept.SEGMENT_TEXT.nid());
+            Object content = vertex.value().properties().get(KometConcept.BLOCK_CONTENT.nid());
             if (text == null && content == null) {
                 continue;
             }
             compared++;
             EntityVertex stored = committed(EntityService.get().nidForSemantic(patternId, vertex.proxy().publicId()));
             if (stored == null
-                    || (text != null && !text.equals(stored.properties().get(IkeConcept.SEGMENT_TEXT.nid())))
-                    || (content != null && !sameIds(content, stored.properties().get(IkeConcept.BLOCK_CONTENT.nid())))) {
+                    || (text != null && !text.equals(stored.properties().get(KometConcept.SEGMENT_TEXT.nid())))
+                    || (content != null && !sameIds(content, stored.properties().get(KometConcept.BLOCK_CONTENT.nid())))) {
                 differing++;
             }
         }
@@ -1195,7 +1195,7 @@ public final class VertexMaterializer {
             return shas;
         }
         for (SemanticEntity<SemanticEntityVersion> source : EntityService.get()
-                .semanticsForComponentOfPattern(root.nid(), IkePattern.GIT_SOURCE_PATTERN.nid()).toList()) {
+                .semanticsForComponentOfPattern(root.nid(), KometPattern.GIT_SOURCE_PATTERN.nid()).toList()) {
             for (SemanticEntityVersion v : source.versions()) {
                 if (v.time() != Long.MAX_VALUE && v.fieldValues().size() > 1) {
                     shas.add(String.valueOf(v.fieldValues().get(1)));

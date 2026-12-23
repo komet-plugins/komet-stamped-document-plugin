@@ -17,6 +17,8 @@ package network.ike.komet.document;
 
 import design.knowledge.stamp.adoc.dialect.Block;
 import design.knowledge.stamp.adoc.dialect.Reference;
+import dev.ikm.komet.terms.KometConcept;
+import dev.ikm.komet.terms.KometPattern;
 import dev.ikm.tinkar.common.id.LongIdList;
 import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.entity.Entity;
@@ -31,8 +33,6 @@ import dev.ikm.tinkar.entity.SemanticEntityVersion;
 import dev.ikm.tinkar.entity.graph.EntityVertex;
 import dev.ikm.tinkar.terms.PatternFacade;
 import dev.ikm.tinkar.terms.State;
-import network.ike.foundation.ike.bindings.IkeConcept;
-import network.ike.foundation.ike.bindings.IkePattern;
 import network.ike.komet.document.GitDocumentMaterializer.StoredAnnotation;
 import network.ike.komet.document.GitDocumentMaterializer.StoredBlock;
 import network.ike.komet.document.GitDocumentMaterializer.StoredDocument;
@@ -90,11 +90,11 @@ public final class VertexReader {
      * @return whether it is a document's own
      */
     public static boolean isDocumentPattern(long patternNid) {
-        if (patternNid == IkePattern.DOCUMENT_VERTEX_PATTERN.nid()) {
+        if (patternNid == KometPattern.DOCUMENT_VERTEX_PATTERN.nid()) {
             return false;
         }
         PatternEntityVersion version = latestPattern(patternNid);
-        return version != null && version.semanticMeaningNid() == IkeConcept.DOCUMENT_VERTEX.nid();
+        return version != null && version.semanticMeaningNid() == KometConcept.DOCUMENT_VERTEX.nid();
     }
 
     /**
@@ -155,15 +155,15 @@ public final class VertexReader {
         Map<Long, StoredBlock> blocks = new LinkedHashMap<>();
         Map<Long, List<StoredReference>> references = new HashMap<>();
         Map<Long, Reference.Kind> referenceKinds = referenceKinds();
-        StoredBlock rootBlock = new StoredBlock(rootNid, Block.Kind.DOCUMENT, 0, text(root, IkeConcept.DOCUMENT_ELEMENT_TITLE), "",
+        StoredBlock rootBlock = new StoredBlock(rootNid, Block.Kind.DOCUMENT, 0, text(root, KometConcept.DOCUMENT_ELEMENT_TITLE), "",
                 List.of(), rootVersion.stamp());
         List<Long> rootTree = new ArrayList<>();
         rootBlock = withMembers(rootBlock, walk(members(root), pending, base, annotated, lines, blocks, references, referenceKinds, rootTree), rootTree);
         blocks.put(rootNid, rootBlock);
 
         List<String> attributes = new ArrayList<>();
-        attributes.add(text(root, IkeConcept.DOCUMENT_ELEMENT_TITLE));
-        long[] meanings = fieldMeanings(IkePattern.ASCIIDOC_DOCUMENT_ATTRIBUTES_PATTERN);
+        attributes.add(text(root, KometConcept.DOCUMENT_ELEMENT_TITLE));
+        long[] meanings = fieldMeanings(KometPattern.ASCIIDOC_DOCUMENT_ATTRIBUTES_PATTERN);
         for (int i = 1; i < meanings.length; i++) {
             Object value = root.properties().get(meanings[i]);
             attributes.add(value == null ? "" : String.valueOf(value));
@@ -171,7 +171,7 @@ public final class VertexReader {
         String commit = "";
         int commits = 0;
         for (SemanticEntity<SemanticEntityVersion> source : EntityService.get()
-                .semanticsForComponentOfPattern(rootNid, IkePattern.GIT_SOURCE_PATTERN.nid()).toList()) {
+                .semanticsForComponentOfPattern(rootNid, KometPattern.GIT_SOURCE_PATTERN.nid()).toList()) {
             SemanticEntityVersion latest = null;
             for (SemanticEntityVersion v : source.versions()) {
                 if (v.canceled() || v.time() == Long.MAX_VALUE || v.time() > asOf) {
@@ -224,11 +224,11 @@ public final class VertexReader {
                 continue;
             }
             tree.add(nid);
-            if (vertex.getMeaningNid() != IkeConcept.BLANK_LINE.nid()) {
+            if (vertex.getMeaningNid() != KometConcept.BLANK_LINE.nid()) {
                 present.add(nid);
             }
-            if (vertex.properties().containsKey(IkeConcept.LINE_SOURCE.nid())) {
-                String text = text(vertex, IkeConcept.LINE_SOURCE);
+            if (vertex.properties().containsKey(KometConcept.LINE_SOURCE.nid())) {
+                String text = text(vertex, KometConcept.LINE_SOURCE);
                 SemanticEntityVersion first = versions.stream().min(Comparator.comparingLong(SemanticEntityVersion::time)).orElse(latest);
                 lines.add(new StoredLine(nid, text, GitDocumentMaterializer.authored(versions, first).stamp(), latest.stamp(),
                         GitDocumentMaterializer.inForce(annotated.getOrDefault(nid, List.of()), versions, text)));
@@ -250,9 +250,9 @@ public final class VertexReader {
             } else {
                 Block.Kind kind = AsciiDocModelTerms.kindOf(EntityHandle.get(vertex.getMeaningNid()).expectEntity().publicId())
                         .orElse(Block.Kind.OPAQUE);
-                Object level = vertex.properties().get(IkeConcept.DOCUMENT_ELEMENT_LEVEL.nid());
-                StoredBlock block = new StoredBlock(nid, kind, level instanceof Integer l ? l : 0, text(vertex, IkeConcept.DOCUMENT_ELEMENT_TITLE),
-                        text(vertex, IkeConcept.DOCUMENT_ELEMENT_PARAMETERS), List.of(), latest.stamp());
+                Object level = vertex.properties().get(KometConcept.DOCUMENT_ELEMENT_LEVEL.nid());
+                StoredBlock block = new StoredBlock(nid, kind, level instanceof Integer l ? l : 0, text(vertex, KometConcept.DOCUMENT_ELEMENT_TITLE),
+                        text(vertex, KometConcept.DOCUMENT_ELEMENT_PARAMETERS), List.of(), latest.stamp());
                 blocks.put(nid, block);                          // placed before its members, so the order is the document's
                 List<Long> blockTree = new ArrayList<>();
                 blocks.put(nid, withMembers(block, walk(members(vertex), pending, base, annotated, lines, blocks, references, referenceKinds, blockTree),
@@ -270,13 +270,13 @@ public final class VertexReader {
      */
     private static List<StoredSentence> sentences(EntityVertex parent, boolean pending, long base, Map<Long, List<StoredAnnotation>> annotated) {
         List<StoredSentence> out = new ArrayList<>();
-        for (long nid : ids(parent, IkeConcept.BLOCK_CONTENT)) {
+        for (long nid : ids(parent, KometConcept.BLOCK_CONTENT)) {
             List<SemanticEntityVersion> versions = versions(nid, pending, base);
             SemanticEntityVersion latest = latestOf(versions);
             if (latest == null || latest.state() != State.ACTIVE || !(latest.fieldValues().get(0) instanceof EntityVertex vertex)) {
                 continue;
             }
-            String text = text(vertex, IkeConcept.SEGMENT_TEXT);
+            String text = text(vertex, KometConcept.SEGMENT_TEXT);
             out.add(new StoredSentence(nid, text, wrote(versions, latest).stamp(), latest.stamp(), inlines(vertex, pending, base, annotated),
                     GitDocumentMaterializer.inForce(annotated.getOrDefault(nid, List.of()), versions, text)));
         }
@@ -291,7 +291,7 @@ public final class VertexReader {
             if (latest == null || latest.state() != State.ACTIVE || !(latest.fieldValues().get(0) instanceof EntityVertex vertex)) {
                 continue;
             }
-            out.add(new StoredInline(nid, vertex.getMeaningNid(), text(vertex, IkeConcept.SEGMENT_TEXT), wrote(versions, latest).stamp(),
+            out.add(new StoredInline(nid, vertex.getMeaningNid(), text(vertex, KometConcept.SEGMENT_TEXT), wrote(versions, latest).stamp(),
                     latest.stamp(), inlines(vertex, pending, base, annotated), sentences(vertex, pending, base, annotated)));
         }
         return out;
@@ -314,7 +314,7 @@ public final class VertexReader {
     }
 
     private static String segmentText(SemanticEntityVersion version) {
-        return version.fieldValues().get(0) instanceof EntityVertex vertex ? text(vertex, IkeConcept.SEGMENT_TEXT) : "";
+        return version.fieldValues().get(0) instanceof EntityVertex vertex ? text(vertex, KometConcept.SEGMENT_TEXT) : "";
     }
 
     private static long[] ids(EntityVertex vertex, dev.ikm.tinkar.terms.ConceptFacade key) {
@@ -341,7 +341,7 @@ public final class VertexReader {
         long rootNid = EntityService.get().nidForPublicId(anchor);
         List<Long> times = new ArrayList<>();
         for (SemanticEntity<SemanticEntityVersion> source : EntityService.get()
-                .semanticsForComponentOfPattern(rootNid, IkePattern.GIT_SOURCE_PATTERN.nid()).toList()) {
+                .semanticsForComponentOfPattern(rootNid, KometPattern.GIT_SOURCE_PATTERN.nid()).toList()) {
             for (SemanticEntityVersion v : source.versions()) {
                 if (!v.canceled() && v.time() != Long.MAX_VALUE) {
                     times.add(v.time());
@@ -379,7 +379,7 @@ public final class VertexReader {
         if (version == null || version.state() != State.ACTIVE || !(version.fieldValues().get(0) instanceof EntityVertex vertex)) {
             return;
         }
-        if (vertex.properties().containsKey(IkeConcept.LINE_SOURCE.nid())) {
+        if (vertex.properties().containsKey(KometConcept.LINE_SOURCE.nid())) {
             into.add(nid);
             return;
         }
@@ -440,7 +440,7 @@ public final class VertexReader {
      * @return the member nids, empty when it has none
      */
     public static long[] members(EntityVertex vertex) {
-        return vertex.properties().get(IkeConcept.DOCUMENT_ELEMENT_MEMBERS.nid()) instanceof LongIdList ids ? ids.toArray() : new long[0];
+        return vertex.properties().get(KometConcept.DOCUMENT_ELEMENT_MEMBERS.nid()) instanceof LongIdList ids ? ids.toArray() : new long[0];
     }
 
     private static String text(EntityVertex vertex, dev.ikm.tinkar.terms.ConceptFacade key) {

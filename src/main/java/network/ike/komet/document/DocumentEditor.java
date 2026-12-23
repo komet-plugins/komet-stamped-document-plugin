@@ -15,6 +15,8 @@
  */
 package network.ike.komet.document;
 
+import dev.ikm.komet.terms.KometConcept;
+import dev.ikm.komet.terms.KometPattern;
 import dev.ikm.tinkar.common.id.LongIds;
 import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.common.id.PublicIds;
@@ -33,8 +35,6 @@ import dev.ikm.tinkar.entity.SemanticVersionRecordBuilder;
 import dev.ikm.tinkar.entity.StampEntity;
 import dev.ikm.tinkar.entity.transaction.Transaction;
 import dev.ikm.tinkar.terms.State;
-import network.ike.foundation.ike.bindings.IkeConcept;
-import network.ike.foundation.ike.bindings.IkePattern;
 import design.knowledge.stamp.adoc.dialect.Block;
 import design.knowledge.stamp.adoc.dialect.Document;
 import design.knowledge.stamp.adoc.dialect.IkeDialectParser;
@@ -331,12 +331,12 @@ public final class DocumentEditor {
         }
         List<Long> lineNids = new ArrayList<>();
         for (String line : inserted) {
-            lineNids.add(writeNew(transaction, PublicIds.newRandom(), IkePattern.PROSE_ELEMENT_PATTERN.publicId(), anchorNid, stamp,
+            lineNids.add(writeNew(transaction, PublicIds.newRandom(), KometPattern.PROSE_ELEMENT_PATTERN.publicId(), anchorNid, stamp,
                     Lists.immutable.of(line)));
         }
         List<Long> members = lineNids.subList(1, lineNids.size());   // the blank separator is the document's, not the block's
         PublicId blockId = PublicIds.newRandom();
-        long blockNid = writeNew(transaction, blockId, IkePattern.DOCUMENT_BLOCK_PATTERN.publicId(), anchorNid, stamp,
+        long blockNid = writeNew(transaction, blockId, KometPattern.DOCUMENT_BLOCK_PATTERN.publicId(), anchorNid, stamp,
                 Lists.immutable.of(AsciiDocModelTerms.kind(kind), added.level(), added.title(), added.parameters(),
                         LongIds.list.of(members.stream().mapToLong(Long::longValue).toArray())));
         List<Long> manifest = new ArrayList<>(document.lines().stream().map(GitDocumentMaterializer.StoredLine::nid).toList());
@@ -374,19 +374,19 @@ public final class DocumentEditor {
         List<Long> members = lineNids.subList(1, lineNids.size());
         Map<ConceptFacade, Object> properties = new java.util.LinkedHashMap<>();
         if (added.level() != 0) {
-            properties.put(IkeConcept.DOCUMENT_ELEMENT_LEVEL, added.level());
+            properties.put(KometConcept.DOCUMENT_ELEMENT_LEVEL, added.level());
         }
         if (!added.title().isEmpty()) {
-            properties.put(IkeConcept.DOCUMENT_ELEMENT_TITLE, added.title());
+            properties.put(KometConcept.DOCUMENT_ELEMENT_TITLE, added.title());
         }
         if (!added.parameters().isEmpty()) {
-            properties.put(IkeConcept.DOCUMENT_ELEMENT_PARAMETERS, added.parameters());
+            properties.put(KometConcept.DOCUMENT_ELEMENT_PARAMETERS, added.parameters());
         }
-        properties.put(IkeConcept.DOCUMENT_ELEMENT_MEMBERS, LongIds.list.of(members.stream().mapToLong(Long::longValue).toArray()));
+        properties.put(KometConcept.DOCUMENT_ELEMENT_MEMBERS, LongIds.list.of(members.stream().mapToLong(Long::longValue).toArray()));
         if (VertexMaterializer.segmentsAvailable()) {
             long[] content = editSentences(transaction, stamp, List.of(), edited, at + 1, count, pattern, anchorNid);
             if (content.length > 0) {
-                properties.put(IkeConcept.BLOCK_CONTENT, LongIds.list.of(content));
+                properties.put(KometConcept.BLOCK_CONTENT, LongIds.list.of(content));
             }
         }
         PublicId blockId = PublicIds.newRandom();
@@ -690,7 +690,7 @@ public final class DocumentEditor {
         EntityVertex vertex = vertexOf(GitDocumentMaterializer.latest(semantic(block), true));
         Map<ConceptFacade, Object> properties = new java.util.LinkedHashMap<>();
         vertex.properties().forEachKeyValue((key, value) -> properties.put(EntityProxy.Concept.make(key), value));
-        properties.put(IkeConcept.DOCUMENT_ELEMENT_MEMBERS, LongIds.list.of(members.stream().mapToLong(Long::longValue).toArray()));
+        properties.put(KometConcept.DOCUMENT_ELEMENT_MEMBERS, LongIds.list.of(members.stream().mapToLong(Long::longValue).toArray()));
         PublicId id = EntityHandle.get(block).expectEntity().publicId();
         writeVersion(transaction, block, stamp, Lists.immutable.of(VertexMaterializer.value(id.asUuidArray()[0],
                 EntityProxy.Concept.make(vertex.getMeaningNid()), properties)));
@@ -789,7 +789,7 @@ public final class DocumentEditor {
                     changed++;
                 }
                 case INSERT -> {
-                    newNids.add(writeNew(transaction, PublicIds.newRandom(), IkePattern.PROSE_ELEMENT_PATTERN.publicId(),
+                    newNids.add(writeNew(transaction, PublicIds.newRandom(), KometPattern.PROSE_ELEMENT_PATTERN.publicId(),
                             anchorNid, stamp, Lists.immutable.of(newLines.get(step.newIndex))));
                     added++;
                 }
@@ -843,8 +843,8 @@ public final class DocumentEditor {
                     LineRoles.Role role = roles.get(start + step.newIndex);
                     Map<ConceptFacade, Object> properties = new java.util.LinkedHashMap<>(role.properties());
                     if (vertexOf(GitDocumentMaterializer.latest(semantic(nid), true)) instanceof EntityVertex before
-                            && before.properties().get(IkeConcept.DOCUMENT_ELEMENT_MEMBERS.nid()) instanceof dev.ikm.tinkar.common.id.LongIdList references) {
-                        properties.put(IkeConcept.DOCUMENT_ELEMENT_MEMBERS, references);
+                            && before.properties().get(KometConcept.DOCUMENT_ELEMENT_MEMBERS.nid()) instanceof dev.ikm.tinkar.common.id.LongIdList references) {
+                        properties.put(KometConcept.DOCUMENT_ELEMENT_MEMBERS, references);
                     }
                     PublicId id = EntityHandle.get(nid).expectEntity().publicId();
                     writeVersion(transaction, nid, stamp, Lists.immutable.of(VertexMaterializer.value(id.asUuidArray()[0], role.meaning(), properties)));
@@ -877,12 +877,12 @@ public final class DocumentEditor {
             properties.keySet().removeIf(key -> own.contains(key.nid()));
             properties.putAll(VertexMaterializer.ownProperties(heading.document(), heading.block()));
         }
-        properties.put(IkeConcept.DOCUMENT_ELEMENT_MEMBERS, LongIds.list.of(members.stream().mapToLong(Long::longValue).toArray()));
+        properties.put(KometConcept.DOCUMENT_ELEMENT_MEMBERS, LongIds.list.of(members.stream().mapToLong(Long::longValue).toArray()));
         if (VertexMaterializer.segmentsAvailable()) {
             long[] content = editSentences(transaction, stamp, document.sentences().getOrDefault(block, List.of()), edited, start,
                     newLines.size(), pattern, anchorNid);
-            if (content.length > 0 || properties.containsKey(IkeConcept.BLOCK_CONTENT)) {
-                properties.put(IkeConcept.BLOCK_CONTENT, LongIds.list.of(content));
+            if (content.length > 0 || properties.containsKey(KometConcept.BLOCK_CONTENT)) {
+                properties.put(KometConcept.BLOCK_CONTENT, LongIds.list.of(content));
             }
         }
         PublicId blockId = EntityHandle.get(block).expectEntity().publicId();
@@ -922,18 +922,18 @@ public final class DocumentEditor {
             }
             long[] members = inlineMembers(transaction, stamp, found, sentence, old == null ? List.of() : old.inlines(), pattern, anchorNid);
             Map<ConceptFacade, Object> properties = new java.util.LinkedHashMap<>();
-            properties.put(IkeConcept.SEGMENT_TEXT, sentence.text());
+            properties.put(KometConcept.SEGMENT_TEXT, sentence.text());
             if (members.length > 0) {
-                properties.put(IkeConcept.DOCUMENT_ELEMENT_MEMBERS, LongIds.list.of(members));
+                properties.put(KometConcept.DOCUMENT_ELEMENT_MEMBERS, LongIds.list.of(members));
             }
             if (old != null) {
                 PublicId id = EntityHandle.get(old.nid()).expectEntity().publicId();
-                writeVersion(transaction, old.nid(), stamp, Lists.immutable.of(VertexMaterializer.value(id.asUuidArray()[0], IkeConcept.SENTENCE, properties)));
+                writeVersion(transaction, old.nid(), stamp, Lists.immutable.of(VertexMaterializer.value(id.asUuidArray()[0], KometConcept.SENTENCE, properties)));
                 content[j] = old.nid();
             } else {
                 PublicId id = PublicIds.newRandom();
                 content[j] = writeNew(transaction, id, pattern, anchorNid, stamp,
-                        Lists.immutable.of(VertexMaterializer.value(id.asUuidArray()[0], IkeConcept.SENTENCE, properties)));
+                        Lists.immutable.of(VertexMaterializer.value(id.asUuidArray()[0], KometConcept.SENTENCE, properties)));
             }
         }
         return content;
@@ -979,7 +979,7 @@ public final class DocumentEditor {
         }
         Map<ConceptFacade, Object> properties = VertexMaterializer.inlineProperties(inline);
         if (!nested.isEmpty()) {
-            properties.put(IkeConcept.DOCUMENT_ELEMENT_MEMBERS, LongIds.list.of(nested.stream().mapToLong(Long::longValue).toArray()));
+            properties.put(KometConcept.DOCUMENT_ELEMENT_MEMBERS, LongIds.list.of(nested.stream().mapToLong(Long::longValue).toArray()));
         }
         PublicId id = PublicIds.newRandom();
         return writeNew(transaction, id, pattern, anchorNid, stamp,
@@ -1186,7 +1186,7 @@ public final class DocumentEditor {
      * @return {@code true} when an edit is pending and the assistant alone wrote it
      */
     public static boolean assistantsOwn(PublicId anchor) {
-        return pendingAuthors(anchor).equals(Set.of(IkeConcept.KOMET_ASSISTANT.nid()));
+        return pendingAuthors(anchor).equals(Set.of(KometConcept.KOMET_ASSISTANT.nid()));
     }
 
     /**
@@ -1708,7 +1708,7 @@ public final class DocumentEditor {
     /** The time of the commit an edit was made against, from the git-source version recording it. */
     private static long baseTime(long anchorNid, String base) {
         for (SemanticEntity<SemanticEntityVersion> source : EntityService.get()
-                .semanticsForComponentOfPattern(anchorNid, IkePattern.GIT_SOURCE_PATTERN.nid()).toList()) {
+                .semanticsForComponentOfPattern(anchorNid, KometPattern.GIT_SOURCE_PATTERN.nid()).toList()) {
             for (SemanticEntityVersion version : source.versions()) {
                 if (!version.canceled() && version.time() != Long.MAX_VALUE && version.fieldValues().size() > 1
                         && base.equals(String.valueOf(version.fieldValues().get(1)))) {
@@ -1763,7 +1763,7 @@ public final class DocumentEditor {
 
     private static long manifestNid(PublicId anchor) {
         long anchorNid = EntityService.get().nidForPublicId(anchor);
-        return EntityService.get().semanticsForComponentOfPattern(anchorNid, IkePattern.JOURNAL_MANIFEST_PATTERN.nid())
+        return EntityService.get().semanticsForComponentOfPattern(anchorNid, KometPattern.JOURNAL_MANIFEST_PATTERN.nid())
                 .findFirst().map(SemanticEntity::nid).orElse(0L);
     }
 

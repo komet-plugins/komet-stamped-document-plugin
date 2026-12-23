@@ -20,12 +20,12 @@ import design.knowledge.stamp.adoc.git.GitRepo;
 import design.knowledge.stamp.adoc.model.Annotation;
 import design.knowledge.stamp.adoc.model.AnnotationKind;
 import design.knowledge.stamp.adoc.model.LineRange;
+import dev.ikm.komet.terms.KometConcept;
 import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.common.service.PrimitiveData;
 import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
 import dev.ikm.tinkar.entity.boundary.ModuleResidence;
 import dev.ikm.tinkar.entity.load.LoadEntitiesFromProtobufFile;
-import network.ike.foundation.ike.bindings.IkeConcept;
 import network.ike.komet.document.SegmentNarrative;
 import network.ike.komet.document.Span;
 import network.ike.komet.document.GitDocumentMaterializer.StoredAnnotation;
@@ -107,7 +107,7 @@ class NotClinicalAnnotationIT {
         assertEquals(List.of(mark), DocumentNarratives.recordedNotClinical(anchor, narrative));
         StoredAnnotation stored = sentence(anchor, "Patient,").annotations().getFirst();
         assertEquals(null, stored.kind(), "a meaning the engine gives no behaviour");
-        assertEquals(IkeConcept.NOT_CLINICAL.nid(), stored.meaningNid());
+        assertEquals(KometConcept.NOT_CLINICAL.nid(), stored.meaningNid());
         assertEquals(List.of(new TextRange(9, 36)), stored.ranges());
     }
 

@@ -15,6 +15,7 @@
  */
 package network.ike.komet.document;
 
+import dev.ikm.komet.terms.KometConcept;
 import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.common.service.PrimitiveData;
 import dev.ikm.tinkar.coordinate.Calculators;
@@ -24,7 +25,6 @@ import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
 import dev.ikm.tinkar.entity.boundary.ModuleResidence;
 import dev.ikm.tinkar.entity.load.LoadEntitiesFromProtobufFile;
 import dev.ikm.tinkar.terms.ConceptFacade;
-import network.ike.foundation.ike.bindings.IkeConcept;
 import network.ike.komet.document.StoredNodeFacts.NodeFacts;
 import network.ike.komet.document.StoredNodeFacts.Property;
 import org.junit.jupiter.api.AfterAll;
@@ -105,24 +105,24 @@ class VertexGraphIT {
 
         // The root: the document's meaning, referencing the document's own pattern, named for the topic.
         NodeFacts rootFacts = facts(graph);
-        assertEquals(name(IkeConcept.ASCIIDOC_DOCUMENT), rootFacts.meaning(), "the vertex's meaning, not the pattern's");
+        assertEquals(name(KometConcept.ASCIIDOC_DOCUMENT), rootFacts.meaning(), "the vertex's meaning, not the pattern's");
         assertEquals("dev-vertex-graph", rootFacts.patternName());
         assertEquals(EntityHandle.get(graph.nid()).expectSemantic().patternNid(), rootFacts.referencedNid());
-        assertEquals(name(IkeConcept.DOCUMENT_ELEMENT_TITLE), rootFacts.properties().getFirst().key());
+        assertEquals(name(KometConcept.DOCUMENT_ELEMENT_TITLE), rootFacts.properties().getFirst().key());
         assertEquals("Graph Title", rootFacts.properties().getFirst().value());
-        assertEquals(name(IkeConcept.DOCUMENT_ELEMENT_MEMBERS), rootFacts.properties().getLast().key(), "Members last");
+        assertEquals(name(KometConcept.DOCUMENT_ELEMENT_MEMBERS), rootFacts.properties().getLast().key(), "Members last");
 
         // The tree is the store's: the blank lines the root holds are its members in the graph.
         assertTrue(graph.children().stream().anyMatch(n -> n.kind() == DocumentGraph.Kind.LINE && n.line().text().isEmpty()
-                && facts(n).meaning().equals(name(IkeConcept.BLANK_LINE))), "a blank line is a node of the graph");
+                && facts(n).meaning().equals(name(KometConcept.BLANK_LINE))), "a blank line is a node of the graph");
 
         // A paragraph, its prose line previewing its Line source, the reference hanging from it.
-        DocumentGraph.Node paragraph = find(graph, n -> n.kind() == DocumentGraph.Kind.BLOCK && facts(n).meaning().equals(name(IkeConcept.DOCUMENT_PARAGRAPH)));
+        DocumentGraph.Node paragraph = find(graph, n -> n.kind() == DocumentGraph.Kind.BLOCK && facts(n).meaning().equals(name(KometConcept.DOCUMENT_PARAGRAPH)));
         DocumentGraph.Node claim = paragraph.children().getFirst();
         NodeFacts claimFacts = facts(claim);
-        assertEquals(name(IkeConcept.PROSE_LINE), claimFacts.meaning());
+        assertEquals(name(KometConcept.PROSE_LINE), claimFacts.meaning());
         Property source = claimFacts.primary().orElseThrow();
-        assertEquals(name(IkeConcept.LINE_SOURCE), source.key(), "a line previews its Line source");
+        assertEquals(name(KometConcept.LINE_SOURCE), source.key(), "a line previews its Line source");
         assertEquals("First claim, see xref:other-topic[].", source.value());
         DocumentGraph.Node xref = claim.children().stream().filter(n -> n.kind() == DocumentGraph.Kind.REFERENCE).findFirst().orElseThrow();
         assertTrue(facts(xref).properties().stream().anyMatch(p -> p.value().equals("other-topic")), "the reference carries its target");
@@ -130,12 +130,12 @@ class VertexGraphIT {
 
         // A heading line carries its title; a listing holds its interior blank line.
         DocumentGraph.Node heading = find(graph, n -> n.kind() == DocumentGraph.Kind.LINE && n.line().text().equals("== Details"));
-        assertEquals(name(IkeConcept.HEADING_LINE), facts(heading).meaning());
+        assertEquals(name(KometConcept.HEADING_LINE), facts(heading).meaning());
         assertTrue(facts(heading).properties().stream().anyMatch(p -> p.value().equals("Details")));
-        DocumentGraph.Node listing = find(graph, n -> n.kind() == DocumentGraph.Kind.BLOCK && facts(n).meaning().equals(name(IkeConcept.DOCUMENT_LISTING)));
+        DocumentGraph.Node listing = find(graph, n -> n.kind() == DocumentGraph.Kind.BLOCK && facts(n).meaning().equals(name(KometConcept.DOCUMENT_LISTING)));
         assertEquals(List.of("----", "x", "", "y", "----"), listing.children().stream().map(n -> n.line().text()).toList());
-        assertEquals(List.of(name(IkeConcept.DELIMITER_LINE), name(IkeConcept.VERBATIM_LINE), name(IkeConcept.BLANK_LINE),
-                        name(IkeConcept.VERBATIM_LINE), name(IkeConcept.DELIMITER_LINE)),
+        assertEquals(List.of(name(KometConcept.DELIMITER_LINE), name(KometConcept.VERBATIM_LINE), name(KometConcept.BLANK_LINE),
+                        name(KometConcept.VERBATIM_LINE), name(KometConcept.DELIMITER_LINE)),
                 listing.children().stream().map(n -> facts(n).meaning()).toList());
         assertEquals(4, document.blocks().get(listing.nid()).members().size(), "the other views read the listing's content without it");
     }
@@ -168,15 +168,15 @@ class VertexGraphIT {
 
         assertEquals("dev-vertex-docbook", graph.markup().attributes().get("topic-id"));
         DocumentGraph.Node paragraph = find(graph, n -> n.blockKind() == design.knowledge.stamp.adoc.dialect.Block.Kind.PARAGRAPH);
-        assertEquals(name(IkeConcept.DOCUMENT_PARAGRAPH), facts(paragraph).meaning(), "a block is still its vertex");
+        assertEquals(name(KometConcept.DOCUMENT_PARAGRAPH), facts(paragraph).meaning(), "a block is still its vertex");
         assertEquals(List.of("Sentence"), paragraph.children().stream().map(n -> n.markup().element()).toList(),
                 "the paragraph's one stored sentence is a node of its own");
         DocumentGraph.Node sentence = paragraph.children().getFirst();
-        assertEquals(name(IkeConcept.SENTENCE), facts(sentence).meaning(), "and is its vertex");
+        assertEquals(name(KometConcept.SENTENCE), facts(sentence).meaning(), "and is its vertex");
         assertEquals(List.of("text", "Cross reference", "text", "Strong", "text"),
                 sentence.children().stream().map(n -> n.markup().element()).toList());
         assertEquals("other-topic", sentence.children().get(1).markup().attributes().get("linkend"));
-        assertEquals(name(IkeConcept.ASCIIDOC_CROSS_REFERENCE), facts(sentence.children().get(1)).meaning(), "an inline element is its vertex");
+        assertEquals(name(KometConcept.ASCIIDOC_CROSS_REFERENCE), facts(sentence.children().get(1)).meaning(), "an inline element is its vertex");
         DocumentGraph.Node flat = find(DocumentGraph.docbook(DocumentAssembly.single(document, "topic.adoc"), false),
                 n -> n.blockKind() == design.knowledge.stamp.adoc.dialect.Block.Kind.PARAGRAPH);
         assertEquals(List.of("text", "Cross reference", "text", "Strong", "text"), flat.children().stream().map(n -> n.markup().element()).toList(),

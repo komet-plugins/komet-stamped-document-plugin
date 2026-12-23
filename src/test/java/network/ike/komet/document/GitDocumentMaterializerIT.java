@@ -18,12 +18,12 @@ package network.ike.komet.document;
 import design.knowledge.stamp.adoc.git.GitRepo;
 import design.knowledge.stamp.adoc.dialect.Block;
 import design.knowledge.stamp.adoc.dialect.Reference;
+import dev.ikm.komet.terms.KometConcept;
+import dev.ikm.komet.terms.KometPattern;
 import dev.ikm.tinkar.entity.EntityService;
 import dev.ikm.tinkar.entity.SemanticEntity;
 import dev.ikm.tinkar.entity.SemanticEntityVersion;
 import dev.ikm.tinkar.terms.State;
-import network.ike.foundation.ike.bindings.IkeConcept;
-import network.ike.foundation.ike.bindings.IkePattern;
 
 import java.time.Instant;
 import design.knowledge.stamp.adoc.model.Annotation;
@@ -334,11 +334,11 @@ class GitDocumentMaterializerIT {
 
         long anchorNid = EntityService.get().nidForPublicId(result.anchor());
         SemanticEntity<SemanticEntityVersion> listingBlock = EntityService.get()
-                .semanticsForComponentOfPattern(anchorNid, IkePattern.DOCUMENT_BLOCK_PATTERN.nid()).toList().stream()
+                .semanticsForComponentOfPattern(anchorNid, KometPattern.DOCUMENT_BLOCK_PATTERN.nid()).toList().stream()
                 .filter(s -> s.versions().stream().anyMatch(v -> v.state() == State.INACTIVE)).findFirst().orElseThrow();
         SemanticEntityVersion retired = listingBlock.versions().stream().filter(v -> v.state() == State.INACTIVE).findFirst().orElseThrow();
         assertEquals(Instant.parse("2026-02-03T00:00:00Z").toEpochMilli(), retired.time(), "the listing's withdrawal is STAMPed by the commit that dropped it");
-        assertEquals(IkeConcept.DOCUMENT_LISTING.nid(), ((dev.ikm.tinkar.terms.EntityProxy) retired.fieldValues().get(0)).nid());
+        assertEquals(KometConcept.DOCUMENT_LISTING.nid(), ((dev.ikm.tinkar.terms.EntityProxy) retired.fieldValues().get(0)).nid());
 
         int before = blockVersions(anchorNid);
         GitDocumentMaterializer.materialize(dir, file, false);
@@ -390,7 +390,7 @@ class GitDocumentMaterializerIT {
     private static int blockVersions(long anchorNid) {
         int count = 0;
         for (SemanticEntity<SemanticEntityVersion> s : EntityService.get()
-                .semanticsForComponentOfPattern(anchorNid, IkePattern.DOCUMENT_BLOCK_PATTERN.nid()).toList()) {
+                .semanticsForComponentOfPattern(anchorNid, KometPattern.DOCUMENT_BLOCK_PATTERN.nid()).toList()) {
             for (SemanticEntityVersion v : s.versions()) {
                 if (v.time() != Long.MAX_VALUE) {
                     count++;

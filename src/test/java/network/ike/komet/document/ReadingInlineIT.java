@@ -128,7 +128,7 @@ class ReadingInlineIT {
         git(dir, "config", "user.email", "author@example.test");
         Path file = dir.resolve("reading.adoc");
         // a concept the starter data holds, named as prose names one, and one no store holds
-        String module = network.ike.foundation.ike.bindings.IkeConcept.ASCIIDOC_LITERAL_BLOCK.publicId().asUuidArray()[0].toString();
+        String module = dev.ikm.komet.terms.KometConcept.ASCIIDOC_LITERAL_BLOCK.publicId().asUuidArray()[0].toString();
         Files.writeString(file, TEXT.replace("MODULE", module));
         git(dir, "add", "reading.adoc");
         git(dir, "commit", "-q", "--no-gpg-sign", "-m", "The document");
@@ -261,7 +261,7 @@ class ReadingInlineIT {
 
     @Test
     void aPageNamesAConceptWrittenWithNoLabelAsTheOpenStoreNamesIt() {
-        PublicId literal = network.ike.foundation.ike.bindings.IkeConcept.ASCIIDOC_LITERAL_BLOCK.publicId();
+        PublicId literal = dev.ikm.komet.terms.KometConcept.ASCIIDOC_LITERAL_BLOCK.publicId();
         String uuid = literal.asUuidArray()[0].toString();
         String name = PrimitiveData.textOptional(PrimitiveData.nid(literal)).orElseThrow();
         assertEquals("A " + name + " here.", network.ike.komet.document.print.InlineText.of("A k:uuid=" + uuid + " here.").text(),

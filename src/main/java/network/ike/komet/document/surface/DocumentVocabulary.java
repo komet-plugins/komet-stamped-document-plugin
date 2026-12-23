@@ -15,12 +15,12 @@
  */
 package network.ike.komet.document.surface;
 
+import dev.ikm.komet.terms.KometConcept;
+import dev.ikm.komet.terms.KometPattern;
 import dev.ikm.tinkar.common.service.PrimitiveData;
 import dev.ikm.tinkar.entity.EntityHandle;
 import dev.ikm.tinkar.entity.EntityService;
 import dev.ikm.tinkar.terms.EntityFacade;
-import network.ike.foundation.ike.bindings.IkeConcept;
-import network.ike.foundation.ike.bindings.IkePattern;
 
 import java.util.List;
 
@@ -38,13 +38,13 @@ public final class DocumentVocabulary {
 
     /** The terms a journal or a STAMPed document writes with: patterns and the concepts their versions name. */
     private static final List<EntityFacade> REQUIRED = List.of(
-            IkePattern.PROSE_ELEMENT_PATTERN, IkePattern.JOURNAL_MANIFEST_PATTERN, IkePattern.DOCUMENT_BLOCK_PATTERN,
-            IkePattern.ASCIIDOC_DOCUMENT_ATTRIBUTES_PATTERN, IkePattern.GIT_SOURCE_PATTERN, IkePattern.ANNOTATION_PATTERN,
-            IkePattern.ASCIIDOC_INDEX_TERM_REFERENCE_PATTERN, IkePattern.ASCIIDOC_CROSS_REFERENCE_PATTERN,
-            IkePattern.ASCIIDOC_CITATION_PATTERN, IkePattern.ASCIIDOC_FOOTNOTE_PATTERN, IkePattern.ASCIIDOC_LINK_PATTERN,
-            IkePattern.ASCIIDOC_ESTIMATE_MARK_PATTERN, IkePattern.ASCIIDOC_INCLUDE_PATTERN, IkePattern.ASCIIDOC_CONDITIONAL_PATTERN,
-            IkeConcept.CONVERSATION_JOURNAL, IkeConcept.CONVERSATION_TURN, IkeConcept.KOMET_ASSISTANT,
-            IkeConcept.CONVERSATION_JOURNAL_MODULE);
+            KometPattern.PROSE_ELEMENT_PATTERN, KometPattern.JOURNAL_MANIFEST_PATTERN, KometPattern.DOCUMENT_BLOCK_PATTERN,
+            KometPattern.ASCIIDOC_DOCUMENT_ATTRIBUTES_PATTERN, KometPattern.GIT_SOURCE_PATTERN, KometPattern.ANNOTATION_PATTERN,
+            KometPattern.ASCIIDOC_INDEX_TERM_REFERENCE_PATTERN, KometPattern.ASCIIDOC_CROSS_REFERENCE_PATTERN,
+            KometPattern.ASCIIDOC_CITATION_PATTERN, KometPattern.ASCIIDOC_FOOTNOTE_PATTERN, KometPattern.ASCIIDOC_LINK_PATTERN,
+            KometPattern.ASCIIDOC_ESTIMATE_MARK_PATTERN, KometPattern.ASCIIDOC_INCLUDE_PATTERN, KometPattern.ASCIIDOC_CONDITIONAL_PATTERN,
+            KometConcept.CONVERSATION_JOURNAL, KometConcept.CONVERSATION_TURN, KometConcept.KOMET_ASSISTANT,
+            KometConcept.CONVERSATION_JOURNAL_MODULE);
 
     private DocumentVocabulary() {
     }

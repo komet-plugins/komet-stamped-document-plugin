@@ -129,7 +129,7 @@ public final class EditDocumentSentence implements KometAction {
             }
         }
         return latest != null && latest.fieldValues().get(0) instanceof dev.ikm.tinkar.entity.graph.EntityVertex vertex
-                && vertex.getMeaningNid() == network.ike.foundation.ike.bindings.IkeConcept.SENTENCE.nid();
+                && vertex.getMeaningNid() == dev.ikm.komet.terms.KometConcept.SENTENCE.nid();
     }
 
     /** The sentence's uncommitted version, the one the edit wrote. */

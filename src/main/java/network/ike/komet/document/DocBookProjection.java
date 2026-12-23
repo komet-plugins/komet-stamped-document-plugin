@@ -18,9 +18,9 @@ package network.ike.komet.document;
 import design.knowledge.stamp.adoc.dialect.Block;
 import design.knowledge.stamp.adoc.dialect.IkeDialectParser;
 import design.knowledge.stamp.adoc.dialect.Segmenter;
+import dev.ikm.komet.terms.KometConcept;
 import dev.ikm.tinkar.entity.StampEntity;
 import dev.ikm.tinkar.terms.ConceptFacade;
-import network.ike.foundation.ike.bindings.IkeConcept;
 import network.ike.komet.document.DocumentGraph.Kind;
 import network.ike.komet.document.DocumentGraph.Markup;
 import network.ike.komet.document.DocumentGraph.Node;
@@ -105,7 +105,7 @@ final class DocBookProjection {
     private static final Pattern CELL = Pattern.compile("(?:^|(?<=\\s))((?:\\d+(?:\\.\\d+)?[+*])?[<^>]?(?:\\.[<^>])?[aehlmdsv]?)\\|");
     private static final Set<Block.Kind> VERBATIM = Set.of(Block.Kind.LISTING, Block.Kind.LITERAL, Block.Kind.DIAGRAM);
     /** The lines that say something of the block they precede: its attributes, its id, its title. */
-    private static final Set<ConceptFacade> METADATA = Set.of(IkeConcept.BLOCK_ATTRIBUTE_LINE, IkeConcept.ANCHOR_LINE, IkeConcept.BLOCK_TITLE_LINE);
+    private static final Set<ConceptFacade> METADATA = Set.of(KometConcept.BLOCK_ATTRIBUTE_LINE, KometConcept.ANCHOR_LINE, KometConcept.BLOCK_TITLE_LINE);
     /** How many characters of text a label shows. */
     private static final int LABEL_CHARS = 72;
 
@@ -300,30 +300,30 @@ final class DocBookProjection {
                 continuing = text.endsWith("\\") ? continuing : null;
                 continue;
             }
-            if (meaning != IkeConcept.COMMENT_LINE) {
+            if (meaning != KometConcept.COMMENT_LINE) {
                 flushComment(member, comment, element.children);
             }
-            if (meaning == IkeConcept.BLANK_LINE) {
+            if (meaning == KometConcept.BLANK_LINE) {
                 if (!verbatim.isEmpty() || fenced) {
                     continue;                                    // inside a verbatim body: the body's range holds it
                 }
                 flow.flush(element.children);
-            } else if (meaning == IkeConcept.HEADING_LINE || meaning == IkeConcept.BLOCK_TITLE_LINE) {
+            } else if (meaning == KometConcept.HEADING_LINE || meaning == KometConcept.BLOCK_TITLE_LINE) {
                 flow.flush(element.children);
-                String title = String.valueOf(role.properties().getOrDefault(IkeConcept.DOCUMENT_ELEMENT_TITLE, text));
+                String title = String.valueOf(role.properties().getOrDefault(KometConcept.DOCUMENT_ELEMENT_TITLE, text));
                 element.title = title(member, line, title, "Title", block.nid());
-            } else if (meaning == IkeConcept.ANCHOR_LINE) {
-                element.attributes.put("id", String.valueOf(role.properties().get(IkeConcept.ANCHOR_ID)));
-            } else if (meaning == IkeConcept.BLOCK_ATTRIBUTE_LINE) {
+            } else if (meaning == KometConcept.ANCHOR_LINE) {
+                element.attributes.put("id", String.valueOf(role.properties().get(KometConcept.ANCHOR_ID)));
+            } else if (meaning == KometConcept.BLOCK_ATTRIBUTE_LINE) {
                 element.attributes.putAll(attributes(text, block.kind()));
-            } else if (meaning == IkeConcept.DELIMITER_LINE) {
+            } else if (meaning == KometConcept.DELIMITER_LINE) {
                 flow.flush(element.children);
                 if (fenced && !verbatim.isEmpty()) {
                     element.children.add(verbatim(member, verbatim));
                     verbatim.clear();
                 }
                 fenced = !fenced && (VERBATIM.contains(block.kind()) || block.kind() == Block.Kind.OPAQUE);
-            } else if (meaning == IkeConcept.COMMENT_LINE) {
+            } else if (meaning == KometConcept.COMMENT_LINE) {
                 flow.flush(element.children);
                 if (fenced) {
                     verbatim.add(line);
@@ -331,19 +331,19 @@ final class DocBookProjection {
                 } else {
                     comment.add(line);
                 }
-            } else if (meaning == IkeConcept.ATTRIBUTE_ENTRY_LINE) {
+            } else if (meaning == KometConcept.ATTRIBUTE_ENTRY_LINE) {
                 flow.flush(element.children);
-                String name = String.valueOf(role.properties().get(IkeConcept.ASCIIDOC_ATTRIBUTE_NAME));
-                String value = String.valueOf(role.properties().getOrDefault(IkeConcept.ATTRIBUTE_VALUE, ""));
+                String name = String.valueOf(role.properties().get(KometConcept.ASCIIDOC_ATTRIBUTE_NAME));
+                String value = String.valueOf(role.properties().getOrDefault(KometConcept.ATTRIBUTE_VALUE, ""));
                 if (block.kind() != Block.Kind.DOCUMENT) {
                     element.name = "Attribute entry";
                 }
                 element.attributes.put(name, value.endsWith("\\") ? value.substring(0, value.length() - 1).strip() : value);
                 continuing = value.endsWith("\\") ? name : null;
-            } else if (meaning == IkeConcept.ASCIIDOC_INCLUDE) {
+            } else if (meaning == KometConcept.ASCIIDOC_INCLUDE) {
                 flow.flush(element.children);
-                element.children.add(include(member, line, String.valueOf(role.properties().get(IkeConcept.ASCIIDOC_REFERENCE_TARGET))));
-            } else if (meaning == IkeConcept.ASCIIDOC_CONDITIONAL) {
+                element.children.add(include(member, line, String.valueOf(role.properties().get(KometConcept.ASCIIDOC_REFERENCE_TARGET))));
+            } else if (meaning == KometConcept.ASCIIDOC_CONDITIONAL) {
                 Matcher held = ONE_LINE_CONDITIONAL.matcher(text);
                 if (held.matches()) {
                     // the one conditional line a document reads: its condition is met, and the text in its brackets is content
@@ -354,11 +354,11 @@ final class DocBookProjection {
                 if (!text.startsWith("endif::")) {               // the end of a conditional is its closing delimiter
                     Map<String, String> attributes = new LinkedHashMap<>();
                     attributes.put(text.startsWith("ifndef::") ? "unless defined" : "if defined",
-                            String.valueOf(role.properties().get(IkeConcept.ASCIIDOC_ATTRIBUTE_NAME)));
+                            String.valueOf(role.properties().get(KometConcept.ASCIIDOC_ATTRIBUTE_NAME)));
                     element.children.add(projected(Kind.ELEMENT, member, "Conditional", attributes, text.substring(0, text.indexOf("::")),
                             List.of(line), List.of()));
                 }
-            } else if (meaning == IkeConcept.VERBATIM_LINE) {
+            } else if (meaning == KometConcept.VERBATIM_LINE) {
                 flow.flush(element.children);
                 if (fenced || VERBATIM.contains(block.kind())) {
                     verbatim.add(line);
@@ -368,7 +368,7 @@ final class DocBookProjection {
                 } else {
                     macro(member, line, block.kind(), element);
                 }
-            } else if (meaning == IkeConcept.ITEM_LINE) {
+            } else if (meaning == KometConcept.ITEM_LINE) {
                 flow.flush(element.children);
                 item(member, line, role, element, flow);
             } else {                                             // a prose line: mixed content
@@ -411,7 +411,7 @@ final class DocBookProjection {
             if (line == null) {
                 return assembly.read(member).blocks().containsKey(members.get(i));
             }
-            if (role(member, line).meaning() != IkeConcept.BLANK_LINE) {
+            if (role(member, line).meaning() != KometConcept.BLANK_LINE) {
                 return false;
             }
         }
@@ -431,7 +431,7 @@ final class DocBookProjection {
                 break;
             }
             ConceptFacade meaning = role(member, line).meaning();
-            if (meaning != IkeConcept.BLANK_LINE && !METADATA.contains(meaning)) {
+            if (meaning != KometConcept.BLANK_LINE && !METADATA.contains(meaning)) {
                 break;
             }
             last--;
@@ -454,7 +454,7 @@ final class DocBookProjection {
         String text = line.text();
         Matcher unordered = UNORDERED.matcher(text);
         Matcher ordered = ORDERED.matcher(text);
-        if (role.properties().containsKey(IkeConcept.ASCIIDOC_TERM_TEXT)) {
+        if (role.properties().containsKey(KometConcept.ASCIIDOC_TERM_TEXT)) {
             Matcher description = DESCRIPTION.matcher(text);
             if (description.matches()) {
                 element.children.add(title(member, line, description.group(1).strip(), "Term", flow.blockNid));
@@ -556,13 +556,13 @@ final class DocBookProjection {
                     continue;
                 }
                 LineRoles.Role role = role(member, line);
-                if (role.meaning() != IkeConcept.ITEM_LINE) {
+                if (role.meaning() != KometConcept.ITEM_LINE) {
                     continue;
                 }
-                if (role.properties().containsKey(IkeConcept.ASCIIDOC_TERM_TEXT)) {
+                if (role.properties().containsKey(KometConcept.ASCIIDOC_TERM_TEXT)) {
                     return Optional.of("description");
                 }
-                Object marker = role.properties().get(IkeConcept.LIST_MARKER);
+                Object marker = role.properties().get(KometConcept.LIST_MARKER);
                 if (marker instanceof String m && !m.isEmpty()) {
                     return Optional.of(m.charAt(0) == '*' || m.charAt(0) == '-' ? "unordered" : "ordered");
                 }
@@ -1186,7 +1186,7 @@ final class DocBookProjection {
             return role;
         }
         Map<ConceptFacade, Object> properties = new LinkedHashMap<>();
-        properties.put(IkeConcept.LINE_SOURCE, line.text());
-        return new LineRoles.Role(line.text().isBlank() ? IkeConcept.BLANK_LINE : IkeConcept.PROSE_LINE, properties);
+        properties.put(KometConcept.LINE_SOURCE, line.text());
+        return new LineRoles.Role(line.text().isBlank() ? KometConcept.BLANK_LINE : KometConcept.PROSE_LINE, properties);
     }
 }

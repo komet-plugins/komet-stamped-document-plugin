@@ -21,6 +21,7 @@ import design.knowledge.stamp.adoc.model.Annotation;
 import design.knowledge.stamp.adoc.model.AnnotationKind;
 import design.knowledge.stamp.adoc.model.AnnotationTarget;
 import design.knowledge.stamp.adoc.model.KonceptRef;
+import dev.ikm.komet.terms.KometPattern;
 import dev.ikm.tinkar.common.id.PublicId;
 import dev.ikm.tinkar.common.id.PublicIds;
 import dev.ikm.tinkar.common.service.PrimitiveData;
@@ -37,7 +38,6 @@ import dev.ikm.tinkar.entity.boundary.EntityBoundaries;
 import dev.ikm.tinkar.entity.scope.ScopeOperations;
 import dev.ikm.tinkar.coordinate.Calculators;
 import dev.ikm.tinkar.terms.KernelPattern;
-import network.ike.foundation.ike.bindings.IkePattern;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -107,7 +107,7 @@ final class OldNarrations {
      * @return what was moved
      */
     static Moved move() {
-        if (!PrimitiveData.get().hasPublicId(NARRATION_MODULE) || GitStampVocabulary.entityAbsent(IkePattern.GIT_SOURCE_PATTERN)) {
+        if (!PrimitiveData.get().hasPublicId(NARRATION_MODULE) || GitStampVocabulary.entityAbsent(KometPattern.GIT_SOURCE_PATTERN)) {
             return Moved.NONE;
         }
         long moduleNid = PrimitiveData.nid(NARRATION_MODULE);
@@ -193,7 +193,7 @@ final class OldNarrations {
     /** Every commit a document's git source names, by the STAMP it was written under. */
     private static Map<Long, Source> sources() {
         Map<Long, Source> found = new HashMap<>();
-        EntityService.get().forEachSemanticOfPattern(IkePattern.GIT_SOURCE_PATTERN.nid(), source -> {
+        EntityService.get().forEachSemanticOfPattern(KometPattern.GIT_SOURCE_PATTERN.nid(), source -> {
             Entity<?> document = EntityHandle.get(source.referencedComponentNid()).orNull();
             if (document == null) {
                 return;

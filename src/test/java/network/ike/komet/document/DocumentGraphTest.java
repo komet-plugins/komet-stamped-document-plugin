@@ -19,6 +19,7 @@ import design.knowledge.stamp.adoc.dialect.Block;
 import design.knowledge.stamp.adoc.dialect.Document;
 import design.knowledge.stamp.adoc.dialect.IkeDialectParser;
 import design.knowledge.stamp.adoc.dialect.Reference;
+import dev.ikm.komet.terms.KometConcept;
 import dev.ikm.tinkar.common.id.PublicIds;
 import network.ike.komet.document.DocumentGraph.Kind;
 import network.ike.komet.document.DocumentGraph.Node;
@@ -27,7 +28,6 @@ import network.ike.komet.document.GitDocumentMaterializer.StoredDocument;
 import network.ike.komet.document.GitDocumentMaterializer.StoredLine;
 import network.ike.komet.document.GitDocumentMaterializer.StoredReference;
 import dev.ikm.tinkar.terms.ConceptFacade;
-import network.ike.foundation.ike.bindings.IkeConcept;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -639,11 +639,11 @@ class DocumentGraphTest {
         }
     }
 
-    private static final Set<ConceptFacade> FOLDED = Set.of(IkeConcept.ANCHOR_LINE, IkeConcept.BLOCK_ATTRIBUTE_LINE, IkeConcept.DELIMITER_LINE,
-            IkeConcept.ATTRIBUTE_ENTRY_LINE);
+    private static final Set<ConceptFacade> FOLDED = Set.of(KometConcept.ANCHOR_LINE, KometConcept.BLOCK_ATTRIBUTE_LINE, KometConcept.DELIMITER_LINE,
+            KometConcept.ATTRIBUTE_ENTRY_LINE);
 
-    private static final Set<ConceptFacade> CONTENT = Set.of(IkeConcept.PROSE_LINE, IkeConcept.ITEM_LINE, IkeConcept.VERBATIM_LINE,
-            IkeConcept.HEADING_LINE, IkeConcept.BLOCK_TITLE_LINE, IkeConcept.COMMENT_LINE, IkeConcept.ASCIIDOC_INCLUDE);
+    private static final Set<ConceptFacade> CONTENT = Set.of(KometConcept.PROSE_LINE, KometConcept.ITEM_LINE, KometConcept.VERBATIM_LINE,
+            KometConcept.HEADING_LINE, KometConcept.BLOCK_TITLE_LINE, KometConcept.COMMENT_LINE, KometConcept.ASCIIDOC_INCLUDE);
 
     /**
      * No line is a node, and no markup line survives as text: an anchor, attribute, delimiter or
@@ -683,10 +683,10 @@ class DocumentGraphTest {
                     continue;
                 }
                 assertFalse(FOLDED.contains(role.meaning()), "a markup line left as text: " + line.text());
-                if (role.meaning() == IkeConcept.HEADING_LINE || role.meaning() == IkeConcept.BLOCK_TITLE_LINE) {
+                if (role.meaning() == KometConcept.HEADING_LINE || role.meaning() == KometConcept.BLOCK_TITLE_LINE) {
                     assertFalse(node.markup().text().contains(line.text()), "a title line left as written: " + line.text());
                 }
-                if (role.meaning() == IkeConcept.BLANK_LINE) {
+                if (role.meaning() == KometConcept.BLANK_LINE) {
                     assertTrue(node.markup().text().contains("\n"), "a blank line outside a verbatim body: " + node.label());
                 }
             }

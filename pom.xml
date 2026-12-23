@@ -81,7 +81,7 @@
         <!-- source-coloring-core (IKE-Network/ike-issues#1442): the tokenizers the doc build colours
              listings with, which colour the Source view; komet-desktop stages the same version into plugins/. -->
         <source-coloring-core.version>152</source-coloring-core.version>
-        <!-- The IKE starter set: its generated bindings, and the data the integration tests load. -->
+        <!-- The IKE starter set: the data the integration tests load. Nothing the plugin ships reads it. -->
         <ike-starter-set.version>1-SNAPSHOT</ike-starter-set.version>
         <!-- Using Komet, the IKE user guide's book the help search is tested on; the card's help topic is
              in it (IKE-Network/ike-issues#1472). -->
@@ -121,7 +121,9 @@
     <dependencies>
         <!-- Komet: the knowledge-layout host (cards, areas, the sidebar tray, help), the framework
              (ViewProperties, concept chips), preferences, actions, the shared Markdown renderer
-             and Komet's terms. Versions managed by komet-bom; all in the Komet runtime already. -->
+             and Komet's terms, which bind the document and annotation terminology the plugin writes by
+             the IKE starter set's own identities. Versions managed by komet-bom; all in the Komet
+             runtime already. -->
         <dependency>
             <groupId>dev.ikm.komet</groupId>
             <artifactId>knowledge-layout</artifactId>
@@ -229,13 +231,6 @@
             <groupId>network.ike.docs</groupId>
             <artifactId>source-coloring-core</artifactId>
             <version>${source-coloring-core.version}</version>
-        </dependency>
-        <!-- The IKE starter set's generated bindings: the document and annotation terminology the
-             plugin writes, by the set's own identities. Staged into plugins/ by komet-desktop. -->
-        <dependency>
-            <groupId>network.ike.foundation</groupId>
-            <artifactId>ike-bindings</artifactId>
-            <version>${ike-starter-set.version}</version>
         </dependency>
         <!-- JavaFX, the incubator RichTextArea, commonmark, glyphs and LifeHash identicons. -->
         <dependency>
