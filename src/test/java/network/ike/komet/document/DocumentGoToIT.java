@@ -139,6 +139,28 @@ class DocumentGoToIT {
     }
 
     @Test
+    void aCardIsOnScreenWhileItsWindowShowsItsDocument() throws Exception {
+        StampedDocumentCard empty = card();
+        StampedDocumentCard card = open(repository("on-screen"));
+        GitDocumentMaterializer.StoredDocument document = card.shown().orElseThrow();
+
+        List<StampedDocumentCard> seen = StampedDocumentCard.onScreenCards();
+        assertTrue(seen.contains(card), "a card in a showing window, with a document, is one a person can see");
+        assertFalse(seen.contains(empty), "a card that shows no document shows nobody one");
+        assertTrue(DocumentEditor.committable(document), "a document read from git is kept with a commit, so its bar has Commit");
+        String name = card.currentDocument().orElseThrow();
+        assertEquals(List.of(document.anchor()), GitDocumentMaterializer.storedDocumentsByName().get(name), "one document goes by this name");
+        assertEquals(document.anchor(), GitDocumentMaterializer.storedDocuments().get(name));
+
+        onFx(() -> {
+            card.fxObject().getScene().getWindow().hide();
+            return null;
+        });
+        assertFalse(StampedDocumentCard.onScreenCards().contains(card), "a card whose window is closed is seen by nobody, though it is still open in memory");
+        assertEquals(card, StampedDocumentCard.showing(document.anchor()), "which is why what a person keeps or discards on a card asks for the cards on screen");
+    }
+
+    @Test
     void aFileOpensAtItsLinesInOneCallAndIsReadFromGitOnce() throws Exception {
         Path dir = repository("once");
         // the repository moves on without the document: its last commit is one the document is not in

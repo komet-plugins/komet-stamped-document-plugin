@@ -7746,7 +7746,7 @@ public final class DocumentSurfaceView {
         save.setId("stampedDocumentSaveEdit");
         Button cancel = new Button("Cancel");
         cancel.setId("stampedDocumentCancelEdit");
-        Label hint = new Label("Saved edits stay uncommitted in Komet until you commit the document in git.");
+        Label hint = new Label(DocumentEditor.savedEditsHint(area.member == null ? null : area.member.document()));
         hint.setFont(SMALL);
         hint.setStyle("-fx-text-fill: #5f6b7a;");
         // the marks on a row of their own, so neither they nor Save are squeezed in a narrow column
@@ -8132,7 +8132,7 @@ public final class DocumentSurfaceView {
         save.setId("stampedDocumentSaveEdit");
         Button cancel = new Button("Cancel");
         cancel.setId("stampedDocumentCancelEdit");
-        Label hint = new Label("Saved edits stay uncommitted in Komet until you commit the document in git.");
+        Label hint = new Label(DocumentEditor.savedEditsHint(area.member == null ? null : area.member.document()));
         hint.setFont(SMALL);
         hint.setStyle("-fx-text-fill: #5f6b7a;");
         HBox buttons = new HBox(6, save, cancel, hint);

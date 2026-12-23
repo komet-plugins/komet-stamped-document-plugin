@@ -111,7 +111,7 @@ public final class AddDocumentBlock implements KometAction {
         if (pendingAuthor.isPresent()) {
             return KometActionResult.refused(input, "An edit of this document by "
                     + StampNames.name(view, pendingAuthor.getAsLong())
-                    + " is pending; it is committed in git or discarded before anyone else edits the document.");
+                    + " is pending; it is " + DocumentEditor.settledBy(anchor) + " before anyone else edits the document.");
         }
         DocumentEditor.Edit done;
         try {
@@ -133,6 +133,6 @@ public final class AddDocumentBlock implements KometAction {
             default -> "a " + kind.get().name().toLowerCase();
         };
         return KometActionResult.completed(input, written.get().stamp(), what + " of "
-                + done.added() + (done.added() == 1 ? " line" : " lines") + " added; uncommitted until you commit the document in git.");
+                + done.added() + (done.added() == 1 ? " line" : " lines") + " added; " + DocumentEditor.untilKept(anchor));
     }
 }

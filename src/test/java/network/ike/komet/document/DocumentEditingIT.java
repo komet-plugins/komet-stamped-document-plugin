@@ -533,6 +533,10 @@ class DocumentEditingIT {
         KometActionResult result = action.perform(input, Calculators.View.Default(), edit);
 
         assertTrue(result.completed(), result.message());
+        assertTrue(result.message().endsWith("; uncommitted until you commit the document in git."),
+                "an edit of a document in git is kept with a commit, and the result says so: " + result.message());
+        assertEquals("uncommitted until you commit the document in git.", DocumentEditor.untilKept(anchor));
+        assertTrue(DocumentEditor.committable(anchor));
         assertEquals(input.id(), result.input(), "the result refers to its input");
         assertEquals(ORIGINAL.replace("The first line.", "The first line, by action."), export(anchor, true));
         assertEquals(ORIGINAL, export(anchor, false), "the edit is uncommitted");
@@ -563,6 +567,8 @@ class DocumentEditingIT {
                 Calculators.View.Default(), assistant);
 
         assertEquals(KometConcept.ACTION_REFUSED.nid(), refused.outcome().nid(), refused.message());
+        assertTrue(refused.message().endsWith(" is pending; it is committed in git or discarded before anyone else edits the document."),
+                refused.message());
         assertTrue(refused.writtenVersion().isEmpty());
         assertEquals(pending, export(anchor, true), "nothing was written over the pending edit");
         assertTrue(action.perform(EditDocumentBlock.input(another, "Another paragraph, mine too.\n"),

@@ -106,6 +106,8 @@ class KeptHereDocumentsIT {
         assertEquals("Case for the teaching conference is saved only in this knowledge base, not in a separate file.", made.report());
         assertEquals(List.of("= Case for the teaching conference"), texts(anchor), "nothing in it yet but its title");
         assertTrue(SharedDocuments.keptHereOnly(anchor));
+        assertFalse(DocumentEditor.committable(GitDocumentMaterializer.load(anchor, true).orElseThrow()),
+                "an edit of it is kept with Save: it has no git to commit to, so its card's bar has no Commit, and nobody is told to commit");
         assertEquals(Residence.LOCAL, SharedDocuments.residence(anchor));
         assertFalse(SharedDocuments.readOnly(anchor), "edited here");
         assertTrue(DocumentFiles.rootOf(anchor).isEmpty(), "no file anywhere");
@@ -138,6 +140,13 @@ class KeptHereDocumentsIT {
         dev.ikm.komet.actions.KometActionResult inserted = new AddDocumentBlock().perform(
                 AddDocumentBlock.input(rootBlock, Block.Kind.PARAGRAPH, "A first paragraph."), dev.ikm.tinkar.coordinate.Calculators.View.Default(), edit);
         assertTrue(inserted.completed(), String.valueOf(inserted));
+        assertEquals("a paragraph of 1 line added; pending until you save the document with Save: it has no git history here, "
+                + "so there is no commit to make.", inserted.message(),
+                "the result, which the card shows as its status and the assistant is given, says Save: the card has no Commit for it");
+        assertFalse(DocumentEditor.committable(anchor));
+        assertEquals("saved or discarded", DocumentEditor.settledBy(anchor), "what a refusal says settles a pending edit of it");
+        assertEquals("Saved edits stay pending in Komet until you save the document, with Save in the bar at the bottom.",
+                DocumentEditor.savedEditsHint(GitDocumentMaterializer.load(anchor, true).orElseThrow()), "the hint beside a block editor's Save");
         assertEquals(DocumentFiles.Outcome.SAVED_HERE, DocumentFiles.saveHere(anchor).outcome());
         assertEquals(List.of("= Case for the teaching conference", "", "A first paragraph."), texts(anchor));
         List<StampEntity<?>> versions = DocumentEditor.versions(anchor);

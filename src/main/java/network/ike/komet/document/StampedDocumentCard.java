@@ -252,6 +252,31 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         return null;
     }
 
+    /**
+     * The cards a person can see: each in a window that is showing, with a document shown. A card that
+     * was closed stays alive until it is collected, and one whose journal's window is closed is in no
+     * showing window, so neither is here. What proposes an edit for a person to keep or discard reads
+     * this, since an edit belongs where its Save and Discard… are (KEC 2026-12-22).
+     *
+     * @return the cards, the most recently realized last
+     */
+    public static List<StampedDocumentCard> onScreenCards() {
+        List<StampedDocumentCard> found = new ArrayList<>();
+        for (WeakReference<StampedDocumentCard> ref : OPEN) {
+            StampedDocumentCard card = ref.get();
+            if (card != null && card.shown != null && card.inShowingWindow()) {
+                found.add(card);
+            }
+        }
+        return found;
+    }
+
+    /** @return whether the card is in a window that is showing */
+    private boolean inShowingWindow() {
+        javafx.scene.Scene scene = fxObject().getScene();
+        return scene != null && scene.getWindow() != null && scene.getWindow().isShowing();
+    }
+
     /** Re-reads the shown document in every live card, after something changed the store; call on the FX thread. */
     public static void reloadAll() {
         for (WeakReference<StampedDocumentCard> ref : OPEN) {
@@ -3074,7 +3099,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         if (pendingEdit) {
             pendingBar.showSigned(signsAnnotations());
         }
-        pendingBar.committable(!VertexMaterializer.textRevision(shown.commit()) && !SharedDocuments.keptHereOnly(shown.anchor()));
+        pendingBar.committable(DocumentEditor.committable(shown));
         pendingBar.show(pendingEdit, loaded.restorable(), edited, editedDocuments,
                 members.values().stream().filter(Loaded::pending).allMatch(Loaded::saved));
         askAboutUnsaved();
@@ -7022,7 +7047,8 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
     private void askToEditSentence(long sentence, String text) {
         TextInputDialog dialog = new TextInputDialog(text);
         dialog.setTitle("Edit sentence");
-        dialog.setHeaderText("The sentence's new text. Only the lines it changes are rewritten; it stays uncommitted until you commit in git.");
+        dialog.setHeaderText("The sentence's new text. Only the lines it changes are rewritten; it stays "
+                + (shown != null && !DocumentEditor.committable(shown) ? "pending until you save the document." : "uncommitted until you commit in git."));
         dialog.getEditor().setPrefColumnCount(72);
         dialog.showAndWait().filter(t -> !t.isBlank() && !t.equals(text)).ifPresent(t -> saveSentence(sentence, t));
     }

@@ -1419,7 +1419,23 @@ public final class GitDocumentMaterializer {
         return found;
     }
 
-    /** The anchors of every document the store holds, by name. */
+    /**
+     * The anchors of every document the store holds, by name: more than one when two documents go by
+     * one name, as a document kept in this knowledge base does beside the file it was made from.
+     * {@link #storedDocuments()} keeps one of them, so what must not take one document for another
+     * reads this.
+     *
+     * @return name to anchors, in store order
+     */
+    public static Map<String, List<PublicId>> storedDocumentsByName() {
+        Map<String, List<PublicId>> found = new java.util.TreeMap<>();
+        for (Listed listed : listed()) {
+            found.computeIfAbsent(listed.name(), k -> new ArrayList<>()).add(listed.anchor());
+        }
+        return found;
+    }
+
+    /** The anchors of every document the store holds, by name; of several with one name, the last in store order. */
     public static Map<String, PublicId> storedDocuments() {
         Map<String, PublicId> found = new java.util.TreeMap<>();
         for (Listed listed : listed()) {

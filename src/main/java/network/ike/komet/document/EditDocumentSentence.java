@@ -99,7 +99,7 @@ public final class EditDocumentSentence implements KometAction {
         if (pendingAuthor.isPresent()) {
             return KometActionResult.refused(input, "An edit of this document by "
                     + StampNames.name(view, pendingAuthor.getAsLong())
-                    + " is pending; it is committed in git or discarded before anyone else edits the document.");
+                    + " is pending; it is " + DocumentEditor.settledBy(anchor) + " before anyone else edits the document.");
         }
         DocumentEditor.Edit done;
         try {
@@ -117,8 +117,7 @@ public final class EditDocumentSentence implements KometAction {
         if (written.isEmpty()) {
             return KometActionResult.failed(input, "The edit left no pending version of the sentence.");
         }
-        return KometActionResult.completed(input, written.get().stamp(), describe(done)
-                + "; uncommitted until you commit the document in git.");
+        return KometActionResult.completed(input, written.get().stamp(), describe(done) + "; " + DocumentEditor.untilKept(anchor));
     }
 
     /** Whether a document vertex is a sentence: its latest version's meaning. */

@@ -98,7 +98,7 @@ public final class DeleteDocumentBlock implements KometAction {
         if (pendingAuthor.isPresent()) {
             return KometActionResult.refused(input, "An edit of this document by "
                     + StampNames.name(view, pendingAuthor.getAsLong())
-                    + " is pending; it is committed in git or discarded before anyone else edits the document.");
+                    + " is pending; it is " + DocumentEditor.settledBy(anchor) + " before anyone else edits the document.");
         }
         DocumentEditor.Edit done;
         try {
@@ -113,6 +113,6 @@ public final class DeleteDocumentBlock implements KometAction {
             return KometActionResult.failed(input, "The deletion left no pending version of the block.");
         }
         return KometActionResult.completed(input, written.get().stamp(), "a block of " + done.removed()
-                + (done.removed() == 1 ? " line" : " lines") + " removed; uncommitted until you commit the document in git.");
+                + (done.removed() == 1 ? " line" : " lines") + " removed; " + DocumentEditor.untilKept(anchor));
     }
 }

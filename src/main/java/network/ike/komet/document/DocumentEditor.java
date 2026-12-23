@@ -1093,6 +1093,54 @@ public final class DocumentEditor {
     }
 
     /**
+     * Whether a pending edit of a document is kept by a git commit, so that its card's bar has Commit
+     * beside Save. A document kept in this knowledge base alone, and one read from a folder without
+     * git, have no commit: Save keeps their edit (IKE-Network/ike-issues#1313). The card's bar and
+     * whoever tells a person how to keep an edit read this one rule, so both use the card's own word.
+     *
+     * @param document the document, as loaded from the store
+     * @return whether Commit is how its edit is recorded; false when Save alone keeps it
+     */
+    public static boolean committable(GitDocumentMaterializer.StoredDocument document) {
+        return !VertexMaterializer.textRevision(document.commit()) && !SharedDocuments.keptHereOnly(document.anchor());
+    }
+
+    /**
+     * As {@link #committable(GitDocumentMaterializer.StoredDocument)}, for a document named by its anchor:
+     * read as its card reads it, with its pending edit, so the answer is the one the card's bar shows.
+     *
+     * @param anchor the document's anchor
+     * @return whether Commit is how its edit is recorded; true for a document the store cannot read
+     */
+    public static boolean committable(PublicId anchor) {
+        return GitDocumentMaterializer.load(anchor, true).map(DocumentEditor::committable).orElse(true);
+    }
+
+    /**
+     * The clause an edit's result ends with: where the edit stands until the person keeps it, in the
+     * word of the document's own card. The four edit actions end their result with it, the card shows
+     * that result as its status, and what passes the result on can take the clause off again.
+     *
+     * @param anchor the document's anchor
+     * @return the clause, a sentence's end with its full stop
+     */
+    public static String untilKept(PublicId anchor) {
+        return committable(anchor) ? "uncommitted until you commit the document in git."
+                : "pending until you save the document with Save: it has no git history here, so there is no commit to make.";
+    }
+
+    /** How a pending edit of a document is settled before anyone else edits it, as a refusal says it. */
+    static String settledBy(PublicId anchor) {
+        return committable(anchor) ? "committed in git or discarded" : "saved or discarded";
+    }
+
+    /** What the editor of a block says, beside its own Save, of where a saved edit stays until it is kept. */
+    static String savedEditsHint(GitDocumentMaterializer.StoredDocument document) {
+        return document == null || committable(document) ? "Saved edits stay uncommitted in Komet until you commit the document in git."
+                : "Saved edits stay pending in Komet until you save the document, with Save in the bar at the bottom.";
+    }
+
+    /**
      * @param anchor the document anchor's id
      * @return the author of the document's pending edit, if one is pending
      */

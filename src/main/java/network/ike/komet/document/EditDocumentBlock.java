@@ -104,7 +104,7 @@ public final class EditDocumentBlock implements KometAction {
         if (pendingAuthor.isPresent()) {
             return KometActionResult.refused(input, "An edit of this document by "
                     + StampNames.name(view, pendingAuthor.getAsLong())
-                    + " is pending; it is committed in git or discarded before anyone else edits the document.");
+                    + " is pending; it is " + DocumentEditor.settledBy(anchor) + " before anyone else edits the document.");
         }
         DocumentEditor.Edit done;
         try {
@@ -122,8 +122,7 @@ public final class EditDocumentBlock implements KometAction {
         if (written.isEmpty()) {
             return KometActionResult.failed(input, "The edit left no pending version of the block.");
         }
-        return KometActionResult.completed(input, written.get().stamp(), describe(done)
-                + "; uncommitted until you commit the document in git.");
+        return KometActionResult.completed(input, written.get().stamp(), describe(done) + "; " + DocumentEditor.untilKept(anchor));
     }
 
     /** The block's uncommitted version, the one the edit wrote; the add and delete actions read theirs the same way. */
