@@ -308,9 +308,25 @@ public record DocumentModel(String title, List<Block> blocks, Lists lists, Bylin
      * @param key        what a front list's entry names the table by, empty for none
      * @param spans      for each row, how many columns each of its cells takes; a row with none here, or beyond
      *                   the list's end, has a cell to a column
+     * @param cuts       for each row, for each of its cells, where the blocks of the cell's text begin; a cell with
+     *                   none here, or beyond a list's end, is one block
      */
-    public record Table(String title, List<Integer> widths, int headerRows, List<List<String>> rows, String key, List<List<Integer>> spans)
+    public record Table(String title, List<Integer> widths, int headerRows, List<List<String>> rows, String key, List<List<Integer>> spans,
+                        List<List<List<Cut>>> cuts)
             implements Block {
+
+        /**
+         * Where a block of a cell's text begins. A cell that has paragraphs and lists in it is
+         * still one text, its blocks one after another with a space between them, an item led by
+         * its mark; a cut says where a block begins in that text and how it stands in the cell.
+         *
+         * @param at    the block's first character in the cell's text
+         * @param left  how far the block stands in from the cell's edge, in ems
+         * @param mark  how many characters open the block as an item's mark, its bullet or its number; 0 for a
+         *              block with none
+         * @param close whether the block stands close under the one before it, as an item does under an item
+         */
+        public record Cut(int at, double left, int mark, boolean close) { }
 
         /** A table no entry names. */
         public Table(String title, List<Integer> widths, int headerRows, List<List<String>> rows) {
@@ -320,6 +336,23 @@ public record DocumentModel(String title, List<Block> blocks, Lists lists, Bylin
         /** A table whose every cell takes one column. */
         public Table(String title, List<Integer> widths, int headerRows, List<List<String>> rows, String key) {
             this(title, widths, headerRows, rows, key, List.of());
+        }
+
+        /** A table whose every cell is one block. */
+        public Table(String title, List<Integer> widths, int headerRows, List<List<String>> rows, String key, List<List<Integer>> spans) {
+            this(title, widths, headerRows, rows, key, spans, List.of());
+        }
+
+        /**
+         * Where the blocks of a cell begin.
+         *
+         * @param row  the row's index
+         * @param cell the cell's index in its row
+         * @return the cell's cuts, in order, the first at the text's start; none for a cell of one block
+         */
+        public List<Cut> cutsOf(int row, int cell) {
+            List<List<Cut>> own = row < cuts.size() ? cuts.get(row) : List.of();
+            return cell < own.size() ? own.get(cell) : List.of();
         }
 
         public Table {

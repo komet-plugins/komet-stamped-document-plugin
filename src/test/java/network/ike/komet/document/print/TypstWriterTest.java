@@ -475,6 +475,69 @@ class TypstWriterTest {
     }
 
     @Test
+    void aCellOfParagraphsAndListsIsWrittenBlockByBlock() {
+        String typst = body("""
+                [cols="1,3", options="header"]
+                |===
+                | Question | Answer
+                | Who should not take it?
+                a|
+                Do not take it if you:
+
+                * are *allergic* to it
+                * take any of these,
+                with or without food:
+                ** a first medicine
+
+                Ask your doctor first.
+                | How is it taken?
+                | Take one tablet a day.
+
+                Take it with water.
+                | In what order?
+                a|
+                . Open the bottle
+                +
+                Press the cap as you turn it.
+                . Take one tablet
+                |===
+                """);
+        String expected = """
+                #figure(
+                  table(
+                    columns: (1fr, 3fr),
+                    table.header(repeat: true,
+                      table.cell(align: left + bottom)[Question], table.cell(align: left + bottom)[Answer], \n\
+                    ),
+                    [Who should not take it?], [#block(above: 0pt, below: 0pt)[Do not take it if you:]\
+                #block(above: 1.1em, below: 0pt)[#context par(hanging-indent: measure([• x]).width - measure([x]).width)[• are #strong[allergic]; to it]]\
+                #block(above: 0.85em, below: 0pt)[#context par(hanging-indent: measure([• x]).width - measure([x]).width)[• take any of these, with or without food:]]\
+                #block(above: 0.85em, below: 0pt, inset: (left: 1.30em))[#context par(hanging-indent: measure([◦ x]).width - measure([x]).width)[◦ a first medicine]]\
+                #block(above: 1.1em, below: 0pt)[Ask your doctor first.]], \n\
+                    [How is it taken?], [#block(above: 0pt, below: 0pt)[Take one tablet a day.]#block(above: 1.1em, below: 0pt)[Take it with water.]], \n\
+                    [In what order?], [#block(above: 0pt, below: 0pt)[#context par(hanging-indent: measure([\\1. x]).width - measure([x]).width)[\\1. Open the bottle]]\
+                #block(above: 0.85em, below: 0pt, inset: (left: 1.00em))[Press the cap as you turn it.]\
+                #block(above: 0.85em, below: 0pt)[#context par(hanging-indent: measure([\\2. x]).width - measure([x]).width)[\\2. Take one tablet]]], \n\
+                  ),
+                  kind: table,
+                )""";
+        assertEquals(expected, typst);
+    }
+
+    @Test
+    void aCellOfOneBlockIsWrittenAsItWas() {
+        String typst = body("""
+                [cols="1,3"]
+                |===
+                | One paragraph
+                on two lines
+                a| * one item
+                |===
+                """);
+        assertTrue(typst.contains("[One paragraph on two lines], [• one item], \n"), typst);
+    }
+
+    @Test
     void aTableBreaksBetweenWholeRowsItsCaptionKeptWithIt() {
         String preamble = TypstWriter.preamble("T", TypstWriter.PageSetup.DEFAULT);
 

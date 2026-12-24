@@ -702,6 +702,35 @@ class TypstOracleTest {
     }
 
     @Test
+    void aCellOfBlocksHasALineForEachOfItsBlocks(@TempDir Path folder) throws IOException {
+        assumeTrue(TypstCompiler.locate().isPresent(), "typst is not installed");
+        String answer = "Do not take it if you: • are allergic to it • take any of these: ◦ a first medicine Ask your doctor first.";
+        List<DocumentModel.Table.Cut> cuts = List.of(new DocumentModel.Table.Cut(0, 0, 0, false),
+                new DocumentModel.Table.Cut(answer.indexOf("• are"), 0, 1, false), new DocumentModel.Table.Cut(answer.indexOf("• take"), 0, 1, true),
+                new DocumentModel.Table.Cut(answer.indexOf("◦"), 1.3, 1, true), new DocumentModel.Table.Cut(answer.indexOf("Ask"), 0, 0, false));
+        DocumentModel model = new DocumentModel("T", List.of(new DocumentModel.Table("", List.of(1, 3), 1,
+                List.of(List.of("Question", "Answer"), List.of("Who should not take it?", answer), List.of("After", "it")), "", List.of(),
+                List.of(List.of(), List.of(List.of(), cuts)))));
+        List<Unit> units = ModelUnits.of(model, 12);
+        List<Unit> rows = units.stream().filter(u -> u.kind() == Kind.TABLE_ROW).toList();
+        Unit row = rows.get(1);
+
+        Layout layout = layoutOf(folder, model, units);
+
+        assertEquals(List.of(), layout.notes());
+        List<LayoutOracle.CellLine> own = layout.cellsOf(row.index()).stream().filter(line -> line.cell() == 1).toList();
+        assertEquals(List.of("Do not take it if you:", "• are allergic to it", "• take any of these:", "◦ a first medicine", "Ask your doctor first."),
+                own.stream().map(line -> row.text().substring(line.from(), line.to())).toList(), "each block begins a line, an item with its mark");
+        double pitch = own.get(2).baseline() - own.get(1).baseline();
+        assertTrue(pitch > 12, "an item stands under the item before it: " + pitch);
+        assertEquals(pitch, own.get(3).baseline() - own.get(2).baseline(), 0.01, "at one pitch through the list");
+        assertTrue(own.get(1).baseline() - own.get(0).baseline() > pitch + 1, "the list stands off from the paragraph over it");
+        assertTrue(own.get(4).baseline() - own.get(3).baseline() > pitch + 1, "and the paragraph under it from the list");
+        assertEquals(own.get(0).baseline(), layout.ofUnit(row.index()).getFirst().baseline(), 0.01, "the row stands on its first block's line");
+        assertTrue(layout.ofUnit(rows.get(2).index()).getFirst().baseline() > own.get(4).baseline() + 12, "the next row is under the cell's last block");
+    }
+
+    @Test
     void aCaptionIsNotLeftAtAPagesFootWithoutItsTable(@TempDir Path folder) throws IOException {
         assumeTrue(TypstCompiler.locate().isPresent(), "typst is not installed");
         // From room for the caption alone, line by line up to room for the table's head as well.

@@ -887,6 +887,10 @@ public final class StoredDocumentModel {
         List<String> lines = new ArrayList<>();
         for (StoredBlock row : children) {
             if (row.kind() == Block.Kind.TABLE_ROW) {
+                // a block of a table's lines ends at a blank line, which the store does not keep: it parts a cell's paragraphs
+                if (!lines.isEmpty() && !lines.getLast().isEmpty()) {
+                    lines.add("");
+                }
                 ownLines(row).forEach(line -> lines.add(line.text()));
             }
         }
@@ -894,16 +898,48 @@ public final class StoredDocumentModel {
         // a cell's references are read once the row is cut into cells: a value that holds a bar is not a cell's edge
         StoredLine first = firstLine(block);
         DocumentAttributes in = first == null ? DocumentAttributes.intrinsic() : reading.at(first.nid());
-        List<List<String>> rows = cells.stream().map(row -> {
+        List<List<String>> rows = new ArrayList<>();
+        List<List<List<Table.Cut>>> cuts = new ArrayList<>();
+        boolean cut = false;
+        for (List<TableCells.Cell> row : cells) {
             DocumentReading.Block references = reading.block();
-            return row.stream().map(cell -> references.line(cell.text(), in)).toList();
-        }).toList();
+            List<String> texts = new ArrayList<>();
+            List<List<Table.Cut>> starts = new ArrayList<>();
+            for (TableCells.Cell cell : row) {
+                if (cell.parts().size() < 2) {
+                    texts.add(references.line(cell.text(), in));
+                    starts.add(List.of());
+                    continue;
+                }
+                // a cell of several blocks is still one text; where each block begins is kept beside it
+                StringBuilder text = new StringBuilder();
+                List<Table.Cut> own = new ArrayList<>();
+                TableCells.Part before = null;
+                for (TableCells.Part part : cell.parts()) {
+                    String words = references.line(part.text(), in);
+                    if (words.isEmpty() && part.marker().isEmpty()) {
+                        continue;
+                    }
+                    if (!text.isEmpty()) {
+                        text.append(' ');
+                    }
+                    own.add(new Table.Cut(text.length(), part.left(), words.isEmpty() ? 0 : part.marker().length(), part.closeUnder(before)));
+                    text.append(part.marker()).append(part.marker().isEmpty() || words.isEmpty() ? "" : " ").append(words);
+                    before = part;
+                }
+                texts.add(text.toString());
+                starts.add(own.size() > 1 ? List.copyOf(own) : List.of());
+                cut |= own.size() > 1;
+            }
+            rows.add(List.copyOf(texts));
+            cuts.add(List.copyOf(starts));
+        }
         List<Integer> widths = widths(block.parameters(), TableCells.columns(cells));
         boolean header = block.parameters().contains("header") && !rows.isEmpty();
         List<List<Integer>> spans = cells.stream().anyMatch(row -> row.stream().anyMatch(cell -> cell.span() > 1))
                 ? cells.stream().map(TableCells::spans).toList() : List.of();
         return new Table(valued(figures.caption(document, block), block), figures.columns(block, rows, spans, header ? 1 : 0, widths), header ? 1 : 0,
-                rows, keyOf(block), spans);
+                rows, keyOf(block), spans, cut ? cuts : List.of());
     }
 
     /** @return how many columns {@code cols} names, 0 when the table has none */

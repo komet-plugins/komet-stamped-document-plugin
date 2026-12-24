@@ -827,12 +827,12 @@ public final class TypstWriter {
         if (header > 0) {
             out.append(indent).append("    table.header(repeat: true,\n");
             for (int r = 0; r < header; r++) {
-                row(t.rows().get(r), t.spansOf(r), columns, false, true, out, indent + "      ");
+                row(t, r, columns, false, true, out, indent + "      ");
             }
             out.append(indent).append("    ),\n");
         }
         for (int r = header; r < t.rows().size(); r++) {
-            row(t.rows().get(r), t.spansOf(r), columns, overPage(t, r, columns), false, out, indent + "    ");
+            row(t, r, columns, overPage(t, r, columns), false, out, indent + "    ");
         }
         out.append(indent).append("  ),\n");
         if (!t.title().isEmpty()) {
@@ -892,7 +892,9 @@ public final class TypstWriter {
      * sitting just above the rule under them. That is the usual rule of the style guides
      * (Chicago: column heads align on the bottom line, the cells of a row on their first).
      */
-    private static void row(List<String> cells, List<Integer> spans, int columns, boolean breakable, boolean header, StringBuilder out, String indent) {
+    private static void row(Table t, int r, int columns, boolean breakable, boolean header, StringBuilder out, String indent) {
+        List<String> cells = t.rows().get(r);
+        List<Integer> spans = t.spansOf(r);
         out.append(indent);
         int filled = 0;
         for (int c = 0; filled < columns; c++) {
@@ -905,9 +907,50 @@ public final class TypstWriter {
             } else {
                 out.append(header ? HEAD_CELL : breakable ? "table.cell(breakable: true)[" : "[");
             }
-            out.append(markup(InlineText.of(cell, NOTES.get()), header)).append("], ");
+            // a header's cell is one heading, whatever blocks its words are written as
+            List<Table.Cut> cuts = header ? List.<Table.Cut>of() : t.cutsOf(r, c);
+            out.append(cuts.size() < 2 ? markup(InlineText.of(cell, NOTES.get()), header) : blocks(cell, cuts)).append("], ");
         }
         out.append('\n');
+    }
+
+    /** The space over a paragraph of a cell that is not the cell's first block: what the preamble sets between paragraphs. */
+    static final String CELL_APART = "1.1em";
+
+    /** The space over a block of a cell that stands close under the one before it, an item under an item: a line's, and a little. */
+    static final String CELL_CLOSE = "0.85em";
+
+    /**
+     * A cell of several blocks: each a block of its own, so a paragraph begins a new line and
+     * stands off from the one over it, an item of a list stands close under the item before it,
+     * and an item of a list within a list stands further in. An item's mark opens its first line,
+     * a space before its text, and its later lines begin under the text and not under the mark:
+     * the paragraph hangs by the mark's width and the space, which Typst measures. The mark is
+     * text of the item's own line, so it stands on the line's baseline whatever font it is set in.
+     */
+    private static String blocks(String cell, List<Table.Cut> cuts) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < cuts.size(); i++) {
+            Table.Cut cut = cuts.get(i);
+            int from = Math.clamp(cut.at(), 0, cell.length());
+            int to = i + 1 < cuts.size() ? Math.clamp(cuts.get(i + 1).at(), from, cell.length()) : cell.length();
+            String text = cell.substring(from, to).strip();
+            out.append("#block(above: ").append(i == 0 ? "0pt" : cut.close() ? CELL_CLOSE : CELL_APART).append(", below: 0pt");
+            if (cut.left() > 0) {
+                out.append(", inset: (left: ").append(String.format(java.util.Locale.ROOT, "%.2f", cut.left())).append("em)");
+            }
+            out.append(")[");
+            int mark = Math.min(cut.mark(), text.length());
+            String words = text.substring(mark).strip();
+            if (mark > 0 && !words.isEmpty()) {
+                out.append("#context par(hanging-indent: measure([").append(escape(text.substring(0, mark))).append(" x]).width - measure([x]).width)[")
+                        .append(markup(InlineText.of(text, NOTES.get()))).append("]");
+            } else {
+                out.append(markup(InlineText.of(text, NOTES.get())));
+            }
+            out.append("]");
+        }
+        return out.toString();
     }
 
     /** Drops the trailing blank lines a block run leaves, so a closing bracket follows the content. */

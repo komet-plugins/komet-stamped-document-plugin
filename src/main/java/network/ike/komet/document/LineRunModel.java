@@ -655,15 +655,20 @@ public final class LineRunModel extends StyledTextModelViewOnlyBase {
         for (int index = 0; index < spec.paragraphs().size(); index++) {
             Paragraph p = spec.paragraphs().get(index);
             RichParagraph.Builder builder = RichParagraph.builder();
-            // Alignment and a left indent are paragraph attributes: a justified page paragraph, and a description's definition
-            // standing in from its term, set them on the paragraph, not its runs.
-            if (p.style().contains(StyleAttributeMap.TEXT_ALIGNMENT) || p.style().contains(StyleAttributeMap.SPACE_LEFT)) {
+            // Alignment, a left indent and the space over a paragraph are paragraph attributes: a justified page paragraph, a
+            // description's definition standing in from its term, and a block of a table cell standing off from the one over
+            // it, set them on the paragraph, not its runs.
+            if (p.style().contains(StyleAttributeMap.TEXT_ALIGNMENT) || p.style().contains(StyleAttributeMap.SPACE_LEFT)
+                    || p.style().contains(StyleAttributeMap.SPACE_ABOVE)) {
                 StyleAttributeMap.Builder paragraph = StyleAttributeMap.builder();
                 if (p.style().contains(StyleAttributeMap.TEXT_ALIGNMENT)) {
                     paragraph.setTextAlignment(p.style().getTextAlignment());
                 }
                 if (p.style().contains(StyleAttributeMap.SPACE_LEFT)) {
                     paragraph.setSpaceLeft(p.style().getSpaceLeft());
+                }
+                if (p.style().contains(StyleAttributeMap.SPACE_ABOVE)) {
+                    paragraph.setSpaceAbove(p.style().getSpaceAbove());
                 }
                 builder.setParagraphAttributes(paragraph.build());
             }

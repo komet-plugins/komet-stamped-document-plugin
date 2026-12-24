@@ -762,6 +762,8 @@ public final class DocumentSurfaceView {
         List<CellText> cells = List.of();
         /** A table row's cells as specs, one per column, an empty cell's {@code null}; none for any other area. */
         List<LineRunModel.Spec> cellSpecs = List.of();
+        /** For each of a printed row's cells, where the blocks of its text begin; none for a cell of one block. */
+        List<List<CellBlock>> cellBlocks = List.of();
         /** A table row: whether it is its table's first, which draws the table's top edge on a page. */
         boolean tableFirst;
         /** Whether the area's text is its lines' prose read, the markup gone; false for text drawn as written. */
@@ -4021,6 +4023,7 @@ public final class DocumentSurfaceView {
         List<StoredLine> body = new ArrayList<>();
         Map<Long, StoredBlock> blockOf = new HashMap<>();
         for (StoredBlock row : children) {
+            blankBefore(body);
             for (long nid : row.members()) {
                 assembly.read(member).line(nid).ifPresent(line -> {
                     body.add(line);
@@ -4029,7 +4032,7 @@ public final class DocumentSurfaceView {
             }
         }
         List<List<network.ike.komet.document.print.TableCells.Cell>> rows =
-                network.ike.komet.document.print.TableCells.rows(body.stream().map(StoredLine::text).toList(), table.parameters());
+                network.ike.komet.document.print.TableCells.rows(bodyText(body), table.parameters());
         // set in the widths the print model sets it in: a column too narrow for its longest word is widened once, for both
         DocumentAttributes in = assembly.attributes(member, table);
         List<List<String>> texts = rows.stream().map(row -> {
@@ -4058,6 +4061,7 @@ public final class DocumentSurfaceView {
                 area.tableFirst = r == 1;
                 area.cellSpecs = cellSpecs(row, body, row.size(), head ? st.headerCell() : st.cell(), assembly.reading(member),
                         network.ike.komet.document.print.InlineText.Numbering.after(notesBefore));
+                area.cellBlocks = head ? List.of() : cellBlocks(row, body, area.cellSpecs);
             }
         }
     }
@@ -4088,6 +4092,56 @@ public final class DocumentSurfaceView {
     }
 
     /**
+     * Where a block of a printed cell begins: a cell of paragraphs and lists is printed as one
+     * text, and the layout sets each of its blocks on lines of its own.
+     *
+     * @param at   the block's first character in the cell's printed text
+     * @param left how far the block stands in from the cell's inset, in ems
+     * @param mark how many characters open it as an item's mark, 0 for a block with none
+     */
+    private record CellBlock(int at, double left, int mark) { }
+
+    /**
+     * Where the blocks of a row's cells begin in the texts a page prints for them, so a line of a
+     * list within a list is drawn as far in as the layout set it.
+     *
+     * @param row   the row's cells
+     * @param body  the table's lines, which the cells' pieces name by index
+     * @param specs the cells as a page prints them, from {@link #cellSpecs}
+     * @return for each cell its blocks, in order; none for a cell of one block
+     */
+    private static List<List<CellBlock>> cellBlocks(List<network.ike.komet.document.print.TableCells.Cell> row, List<StoredLine> body, List<LineRunModel.Spec> specs) {
+        List<List<CellBlock>> out = new ArrayList<>();
+        for (int c = 0; c < specs.size(); c++) {
+            LineRunModel.Spec spec = specs.get(c);
+            if (spec == null || c >= row.size() || row.get(c).parts().size() < 2) {
+                out.add(List.of());
+                continue;
+            }
+            // a printed line keeps the source line its words come from: a block begins where its first line's words do
+            LineRunModel.Paragraph printed = spec.paragraphs().getFirst();
+            Map<Long, Integer> starts = new HashMap<>();
+            int at = 0;
+            for (LineRunModel.Line line : printed.lines()) {
+                starts.putIfAbsent(line.line().nid(), at);
+                at += line.text().length() + printed.separator().length();
+            }
+            List<CellBlock> blocks = new ArrayList<>();
+            for (network.ike.komet.document.print.TableCells.Part part : row.get(c).parts()) {
+                for (network.ike.komet.document.print.TableCells.Piece piece : part.drawn()) {
+                    Integer start = piece.text().isEmpty() ? null : starts.get(body.get(piece.line()).nid());
+                    if (start != null) {
+                        blocks.add(new CellBlock(start, part.left(), part.marker().length()));
+                        break;
+                    }
+                }
+            }
+            out.add(blocks.size() > 1 ? List.copyOf(blocks) : List.of());
+        }
+        return out;
+    }
+
+    /**
      * A table's rows in the Reading view, read as the print model reads them and drawn as a grid:
      * an area for each row, whose cells stand side by side at the table's column widths, so the
      * columns line up down the table and a long cell wraps inside its column. A row need not be a
@@ -4099,6 +4153,7 @@ public final class DocumentSurfaceView {
         List<StoredLine> body = new ArrayList<>();
         Map<Long, StoredBlock> blockOf = new HashMap<>();
         for (StoredBlock row : children) {
+            blankBefore(body);
             for (long nid : row.members()) {
                 reads(member).line(nid).ifPresent(line -> {
                     body.add(line);
@@ -4107,7 +4162,7 @@ public final class DocumentSurfaceView {
             }
         }
         List<List<network.ike.komet.document.print.TableCells.Cell>> rows =
-                network.ike.komet.document.print.TableCells.rows(body.stream().map(StoredLine::text).toList(), table.parameters());
+                network.ike.komet.document.print.TableCells.rows(bodyText(body), table.parameters());
         List<Integer> widths = network.ike.komet.document.print.StoredDocumentModel.widths(table.parameters(),
                 network.ike.komet.document.print.TableCells.columns(rows));
         double total = Math.max(1, widths.stream().mapToInt(Integer::intValue).sum());
@@ -4159,26 +4214,25 @@ public final class DocumentSurfaceView {
                 }
                 box.setFillWidth(true);
                 box.setMinWidth(0);
-                List<LineRunModel.Line> own = written == null ? List.<LineRunModel.Line>of() : written.pieces().stream()
-                        .filter(piece -> !piece.text().isEmpty())
-                        .map(piece -> new LineRunModel.Line(body.get(piece.line()), piece.text())).toList();
+                // a cell's text is its blocks, each a paragraph of the cell: its paragraphs, and the items of its lists
+                List<LineRunModel.Paragraph> own = written == null ? List.<LineRunModel.Paragraph>of() : cellParagraphs(written, body, style, head);
                 if (!own.isEmpty()) {
                     // a cell is prose: its marks read as a paragraph's are, and a concept it names drawn as a chip that folds to the column
-                    LineRunModel.Inlined inlined = onScreen(new LineRunModel.Spec(List.of(new LineRunModel.Paragraph(own, " ", style))))
-                            .inlined(readingNotes, assembly.reading(member));
+                    LineRunModel.Inlined inlined = onScreen(new LineRunModel.Spec(own)).inlined(readingNotes, assembly.reading(member));
                     LineRunModel.Spec read = inlined.spec();
                     rowNotes.addAll(inlined.notes());
                     CellText cell = new CellText(area, read.withInlines(text -> conceptChips(text, true)));
                     cells.add(cell);
                     box.getChildren().add(cell.rta);
-                    String words = read.paragraphs().getFirst().lines().stream().map(LineRunModel.Line::text)
-                            .collect(java.util.stream.Collectors.joining(" ")).strip();
+                    List<String> blocks = read.paragraphs().stream().map(p -> p.lines().stream().map(LineRunModel.Line::text)
+                            .collect(java.util.stream.Collectors.joining(" ")).strip()).toList();
                     if (span == 1) {
-                        // a cell over several columns has their room together: its words widen no one column
-                        fit.words(c, words, head);
+                        // a cell over several columns has their room together: its words widen no one column;
+                        // a column is read in the width of its longest block, not of all a cell's blocks on one line
+                        blocks.forEach(words -> fit.words(c, words, head));
                     }
                     if (head) {
-                        fit.heads(c, span, words);
+                        fit.heads(c, span, String.join(" ", blocks));
                     }
                 }
                 grid.add(box, c, 0, span, 1);
@@ -4200,6 +4254,76 @@ public final class DocumentSurfaceView {
             }
             fit.add(grid, head, placed);
         }
+    }
+
+    /**
+     * Marks the blank line that stands before a table's next block of lines. The store keeps a
+     * table's lines as blocks, each a run of lines with no blank line in it, and keeps no blank
+     * line: the place of one is where a block ends. A cell's paragraphs are parted by it, so the
+     * table's body is read with a place for it, {@code null}, which no cell's text comes from.
+     */
+    private static void blankBefore(List<StoredLine> body) {
+        if (!body.isEmpty() && body.getLast() != null) {
+            body.add(null);
+        }
+    }
+
+    /** A table's body as text: each line's, and an empty line where a blank line stands. */
+    private static List<String> bodyText(List<StoredLine> body) {
+        return body.stream().map(line -> line == null ? "" : line.text()).toList();
+    }
+
+    /** The space, in ems, over a paragraph of a table cell that is not the cell's first block, and over a list. */
+    private static final double CELL_PARAGRAPH_GAP = 0.55;
+    /** The space, in ems, over a block within a list in a table cell: an item after an item. */
+    private static final double CELL_ITEM_GAP = 0.2;
+
+    /**
+     * A table cell's text as the paragraphs the Reading view draws: one for each block the cell is
+     * read as. An item of a list is led by its mark and stands in by how deep its list is, and a
+     * block after the first stands off from the one over it. A header row's cell is one paragraph:
+     * its words are one heading, whatever lines they are written on.
+     *
+     * @param cell  the cell
+     * @param body  the table's lines, which the cell's pieces name by index
+     * @param style the style of the cell's text
+     * @param head  whether the cell is in the header row
+     * @return the paragraphs, none for a cell with no words
+     */
+    private static List<LineRunModel.Paragraph> cellParagraphs(network.ike.komet.document.print.TableCells.Cell cell, List<StoredLine> body,
+                                                              StyleAttributeMap style, boolean head) {
+        if (head) {
+            List<LineRunModel.Line> lines = cell.pieces().stream().filter(piece -> !piece.text().isEmpty())
+                    .map(piece -> new LineRunModel.Line(body.get(piece.line()), piece.text())).toList();
+            return lines.isEmpty() ? List.of() : List.of(new LineRunModel.Paragraph(lines, " ", style));
+        }
+        double em = style.getFontSize() == null ? 12 : style.getFontSize();
+        List<LineRunModel.Paragraph> out = new ArrayList<>();
+        network.ike.komet.document.print.TableCells.Part before = null;   // the block drawn before this one
+        for (network.ike.komet.document.print.TableCells.Part part : cell.parts()) {
+            List<LineRunModel.Line> lines = part.drawn().stream().filter(piece -> !piece.text().isEmpty())
+                    .map(piece -> new LineRunModel.Line(body.get(piece.line()), piece.text())).toList();
+            if (lines.isEmpty()) {
+                continue;
+            }
+            double left = part.left() * em;
+            // within a list its blocks stand close; a list stands off from a paragraph, as a paragraph does from another
+            double above = before == null ? 0 : (part.closeUnder(before) ? CELL_ITEM_GAP : CELL_PARAGRAPH_GAP) * em;
+            before = part;
+            StyleAttributeMap own = style;
+            if (left > 0 || above > 0) {
+                StyleAttributeMap.Builder b = StyleAttributeMap.builder().merge(style);
+                if (left > 0) {
+                    b.setSpaceLeft(left);
+                }
+                if (above > 0) {
+                    b.setSpaceAbove(above);
+                }
+                own = b.build();
+            }
+            out.add(new LineRunModel.Paragraph(lines, " ", own));
+        }
+        return out;
     }
 
     /**
@@ -5569,7 +5693,25 @@ public final class DocumentSurfaceView {
             cell.rta.getStyleClass().add("stamped-page-line");
             cells.add(cell);
             double ascent = metrics(slice.paragraphs().getFirst().style())[0] + 1;
-            sets.get(line.cell()).add(new network.ike.komet.document.print.PageTableRow.Set(cell.rta, line.baseline() + shift - ascent - rowTop));
+            // a line of a block that stands in, an item of a list within a list, is drawn as far in as the page sets it;
+            // an item's later lines begin under its text, past its mark
+            double left = 0;
+            int within = line.from() - starts[line.cell()];
+            CellBlock block = null;
+            for (CellBlock candidate : line.cell() < area.cellBlocks.size() ? area.cellBlocks.get(line.cell()) : List.<CellBlock>of()) {
+                if (candidate.at() <= within) {
+                    block = candidate;
+                }
+            }
+            if (block != null) {
+                left = block.left() * size;
+                if (block.mark() > 0 && within > block.at()) {
+                    String words = LineRunModel.Spec.text(spec.paragraphs().getFirst());
+                    String mark = words.substring(Math.min(block.at(), words.length()), Math.min(block.at() + block.mark(), words.length()));
+                    left += textWidth(style, mark + " x", style.isBold()) - textWidth(style, "x", style.isBold());
+                }
+            }
+            sets.get(line.cell()).add(new network.ike.komet.document.print.PageTableRow.Set(cell.rta, line.baseline() + shift - ascent - rowTop, left));
         }
         area.cells = List.copyOf(cells);
         area.rowAscent = area.baseline - rowTop;
@@ -5592,6 +5734,7 @@ public final class DocumentSurfaceView {
         area.columns = unitArea.columns;
         area.tableFirst = unitArea.tableFirst;
         area.cellSpecs = unitArea.cellSpecs;
+        area.cellBlocks = unitArea.cellBlocks;
         if (setRow(area, unitArea, rowCells.getOrDefault(area.unit, List.of()))) {
             return;
         }

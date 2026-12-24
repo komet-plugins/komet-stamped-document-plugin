@@ -31,14 +31,25 @@ import java.util.regex.Pattern;
  * wide as the columns it takes, and the places a span covers are no cells of their own. A cell
  * that spans rows, {@code .2+|}, takes its one place, and the places beneath it are empty cells,
  * which keeps every later cell in its column.
+ *
+ * <p>A cell's text is one or more blocks. In a cell of text a blank line parts two paragraphs. In
+ * a cell of blocks, {@code a|}, the text is AsciiDoc of its own: paragraphs and lists. A cell
+ * keeps them apart as its {@linkplain Cell#parts() parts}; {@link Cell#text()} is still all of the
+ * cell's blocks as one run, an item led by its mark, for a reader that sets a cell as one text.
  */
 public final class TableCells {
 
     /** What stands between two cells of a row in the text a page draws for it. */
     public static final String BAR = "  │  ";
 
+    /** How far, in ems, an item of a list in a cell stands in for each list its own list is within. */
+    public static final double LIST_STEP = 1.3;
+
+    /** How far, in ems, a paragraph joined to an item of a list stands in from the item's mark, under the item's text. */
+    public static final double ITEM_HANG = 1.0;
+
     /** A cell spec: duplication or spans, alignment, style. */
-    private static final String CELL_SPEC = "(?:(\\d+)?(?:\\.(\\d+))?([*+]))?[<^>]?(?:\\.[<^>])?[adehlmsv]?$";
+    private static final String CELL_SPEC = "(?:(\\d+)?(?:\\.(\\d+))?([*+]))?[<^>]?(?:\\.[<^>])?([adehlmsv])?$";
 
     /** A spec that is all of a line before its first bar. */
     private static final Pattern LINE_SPEC = Pattern.compile("^[ \\t]*" + CELL_SPEC);
@@ -58,14 +69,67 @@ public final class TableCells {
     public record Piece(int line, String text) { }
 
     /**
+     * One block of a cell's text: a paragraph, or an item of a list.
+     *
+     * @param item   whether it is an item of a list
+     * @param depth  how deep it stands in a list: 0 for a paragraph of the cell, 1 for an item of a list of the cell,
+     *               2 for an item of a list within that item; a paragraph joined to an item has the item's depth
+     * @param marker what marks an item, its bullet or its number; empty for a paragraph, and for an item of a list
+     *               that has no marks
+     * @param pieces its text, a piece for each source line it reaches, an item's own marker taken off
+     */
+    public record Part(boolean item, int depth, String marker, List<Piece> pieces) {
+
+        /** @return the block's text, its lines joined by a space */
+        public String text() {
+            return String.join(" ", pieces.stream().map(Piece::text).filter(t -> !t.isEmpty()).toList());
+        }
+
+        /** @return how far the block stands in from the cell's edge, in ems: an item by the lists its list is within */
+        public double left() {
+            return depth == 0 ? 0 : (depth - 1) * LIST_STEP + (item ? 0 : ITEM_HANG);
+        }
+
+        /**
+         * Whether the block stands close under the block before it: both are within a list, an
+         * item under an item. A list stands off from a paragraph as a paragraph does from another.
+         *
+         * @param before the block before it in the cell, {@code null} for the cell's first
+         * @return whether the two are blocks of a list
+         */
+        public boolean closeUnder(Part before) {
+            return before != null && before.depth > 0 && depth > 0;
+        }
+
+        /** @return the block's text as it is drawn, by source line: an item's mark leads its first line */
+        public List<Piece> drawn() {
+            if (marker.isEmpty() || pieces.isEmpty()) {
+                return pieces;
+            }
+            List<Piece> out = new ArrayList<>(pieces);
+            Piece first = pieces.getFirst();
+            out.set(0, new Piece(first.line(), first.text().isEmpty() ? marker : marker + " " + first.text()));
+            return List.copyOf(out);
+        }
+    }
+
+    /**
      * One cell.
      *
-     * @param pieces its text, a piece for each source line it reaches; none for a place a row span leaves empty
+     * @param pieces its text as one run draws it, a piece for each source line it reaches: in a cell of blocks an item's
+     *               mark leads the item, and a line that only styles a list is no piece; none for a place a row span
+     *               leaves empty
      * @param span   how many columns it takes, 1 for a cell of one column
+     * @param parts  the blocks its text is read as, in order; none for a cell with no text
      */
-    public record Cell(List<Piece> pieces, int span) {
+    public record Cell(List<Piece> pieces, int span, List<Part> parts) {
 
-        /** A cell of one column. */
+        /** A cell of text over a number of columns: a blank line parts its paragraphs. */
+        public Cell(List<Piece> pieces, int span) {
+            this(pieces, span, CellParts.text(pieces));
+        }
+
+        /** A cell of text, of one column. */
         public Cell(List<Piece> pieces) {
             this(pieces, 1);
         }
@@ -86,12 +150,19 @@ public final class TableCells {
         final int repeat;
         final int columnSpan;
         final int rowSpan;
+        /** Whether the cell's text is blocks of AsciiDoc, the {@code a} style. */
+        final boolean blocks;
 
         Written(int line, int repeat, int columnSpan, int rowSpan) {
+            this(line, repeat, columnSpan, rowSpan, false);
+        }
+
+        Written(int line, int repeat, int columnSpan, int rowSpan, boolean blocks) {
             this.line = line;
             this.repeat = repeat;
             this.columnSpan = columnSpan;
             this.rowSpan = rowSpan;
+            this.blocks = blocks;
         }
 
         void add(int at, String text) {
@@ -103,7 +174,14 @@ public final class TableCells {
 
         /** @return the cell over a number of columns, opening on its line even when empty */
         Cell cell(int span) {
-            return new Cell(pieces.isEmpty() ? List.of(new Piece(line, "")) : List.copyOf(pieces), Math.max(1, span));
+            List<Piece> own = pieces.isEmpty() ? List.of(new Piece(line, "")) : List.copyOf(pieces);
+            if (!blocks) {
+                return new Cell(own, Math.max(1, span), CellParts.text(own));
+            }
+            // a cell of blocks is drawn as its blocks read: a list's marks in place of the markers it is written with
+            List<Part> parts = CellParts.blocks(own);
+            List<Piece> drawn = parts.stream().flatMap(part -> part.drawn().stream()).toList();
+            return new Cell(drawn.isEmpty() ? List.of(new Piece(line, "")) : drawn, Math.max(1, span), parts);
         }
 
         /** @return how many columns it fills, its copies counted */
@@ -115,7 +193,7 @@ public final class TableCells {
     /**
      * Reads a table's rows.
      *
-     * @param lines      the table's body lines, in order
+     * @param lines      the table's body lines, in order, a blank line where the source has one: it parts a cell's paragraphs
      * @param parameters the table's block parameters, for {@code cols}
      * @return the rows; a last row left short keeps its cells, unless they are all empty, as a closing bar leaves one
      */
@@ -209,7 +287,7 @@ public final class TableCells {
         boolean spans = "+".equals(spec.group(3));
         int first = spec.group(1) == null ? 1 : Math.max(1, Integer.parseInt(spec.group(1)));
         int second = spec.group(2) == null ? 1 : Math.max(1, Integer.parseInt(spec.group(2)));
-        return new Written(line, repeats ? first : 1, spans ? first : 1, spans ? second : 1);
+        return new Written(line, repeats ? first : 1, spans ? first : 1, spans ? second : 1, "a".equals(spec.group(4)));
     }
 
     /**

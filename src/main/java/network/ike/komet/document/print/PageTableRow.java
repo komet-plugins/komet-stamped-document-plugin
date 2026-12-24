@@ -57,8 +57,16 @@ public final class PageTableRow extends Region {
      *
      * @param text the line's text, which is not wrapped
      * @param top  the line's top edge, from the row's top edge
+     * @param left how far the line stands in from its cell's inset: a line of a list within a list, or a later line
+     *             of an item, which begins under the item's text
      */
-    public record Set(Node text, double top) { }
+    public record Set(Node text, double top, double left) {
+
+        /** A line at its cell's inset. */
+        public Set(Node text, double top) {
+            this(text, top, 0);
+        }
+    }
 
     /**
      * A row drawn line by line as a layout set it: no cell wraps its own text, so no cell comes
@@ -164,7 +172,8 @@ public final class PageTableRow extends Region {
                     for (Set line : sets.get(c)) {
                         // as wide as its words: a line the layout fitted is not broken again for a hair's difference in measure
                         double wide = line.text().prefWidth(-1);
-                        line.text().resizeRelocate(Math.round(x) + INSET, line.top(), Math.max(wide, w - 2 * INSET), line.text().prefHeight(-1));
+                        line.text().resizeRelocate(Math.round(x) + INSET + line.left(), line.top(), Math.max(wide, w - 2 * INSET - line.left()),
+                                line.text().prefHeight(-1));
                     }
                 }
                 x += w;

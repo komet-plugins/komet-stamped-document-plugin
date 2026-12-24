@@ -211,7 +211,7 @@ class TableStackIT {
         });
     }
 
-    private static List<GridPane> rows(DocumentSurface body) {
+    static List<GridPane> rows(DocumentSurface body) {
         List<GridPane> rows = new ArrayList<>();
         for (int b = 0; b < body.blockCount(); b++) {
             body.block(b).node().lookupAll(".doc-table-row").forEach(row -> rows.add((GridPane) row));
@@ -224,7 +224,7 @@ class TableStackIT {
     }
 
     /** The cells a row draws, in the order it lays them out: down, then across. */
-    private static List<Node> cells(GridPane row) {
+    static List<Node> cells(GridPane row) {
         return row.getChildren().stream().filter(node -> node.getStyleClass().contains("doc-table-cell") && node.isManaged())
                 .sorted(Comparator.comparingDouble(Node::getLayoutY).thenComparingDouble(Node::getLayoutX)).toList();
     }
@@ -235,14 +235,14 @@ class TableStackIT {
                 .sorted(Comparator.comparingDouble(Node::getLayoutY)).map(node -> ((Label) node).getText()).toList();
     }
 
-    private static void pulses() throws Exception {
+    static void pulses() throws Exception {
         for (int i = 0; i < 12; i++) {
             Thread.sleep(60);
             onFx(() -> null);
         }
     }
 
-    private static DocumentSurfaceView.Host host() {
+    static DocumentSurfaceView.Host host() {
         return new DocumentSurfaceView.Host() {
             @Override
             public ViewCalculator view() {
@@ -280,7 +280,7 @@ class TableStackIT {
         };
     }
 
-    private static void git(Path dir, String... args) throws Exception {
+    static void git(Path dir, String... args) throws Exception {
         List<String> command = new ArrayList<>(List.of("git"));
         command.addAll(List.of(args));
         Process p = new ProcessBuilder(command).directory(dir.toFile()).redirectErrorStream(true).start();
@@ -290,7 +290,7 @@ class TableStackIT {
         }
     }
 
-    private static <T> T onFx(Callable<T> work) throws Exception {
+    static <T> T onFx(Callable<T> work) throws Exception {
         if (Platform.isFxApplicationThread()) {
             return work.call();
         }

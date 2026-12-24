@@ -299,6 +299,93 @@ class PageTableIT {
     }
 
     @Test
+    void aCellOfParagraphsAndListsIsPrintedBlockByBlockOnThePageAndInThePdf() throws Exception {
+        StoredDocument document = stored("page-blocks", """
+                :topic-id: page-blocks
+                = Page Blocks
+
+                [cols="1,3", options="header"]
+                |===
+                | Question | Answer
+                | Who should not take it?
+                a|
+                Do not take it if you:
+
+                * are allergic to it
+                * take any of these medicines, with or without food, at any time in the two weeks before your first dose of this medicine:
+                ** a first medicine
+
+                Ask your doctor first.
+                | How is it taken?
+                | Take one tablet a day.
+
+                Take it with water.
+                |===
+                """);
+        DocumentAssembly assembly = DocumentAssembly.single(document, "page-blocks.adoc");
+        PrintSettings settings = PrintSettings.DEFAULT;
+        DocumentSurfaceView surface = onFx(() -> {
+            DocumentSurfaceView view = new DocumentSurfaceView(host(), new DocumentSurface(new BlockFactory(Calculators.View.Default(), 13)));
+            view.show(assembly);
+            view.printOn(settings.theme(), 468);
+            return view;
+        });
+        List<LayoutOracle.Unit> units = onFx(() -> surface.pageUnits(settings.theme()));
+        List<LayoutOracle.Unit> rows = units.stream().filter(u -> u.kind() == LayoutOracle.Kind.TABLE_ROW).toList();
+        String who = "Do not take it if you: • are allergic to it • take any of these medicines, with or without food, at any time in the two weeks before"
+                + " your first dose of this medicine: ◦ a first medicine Ask your doctor first.";
+        assertEquals("Who should not take it?" + TableCells.BAR + who, rows.get(1).text(), "the row is one text, a list's items led by their marks");
+        DocumentModel model = onFx(() -> StoredDocumentModel.of(assembly, surface.printing()));
+        DocumentModel.Table table = model.blocks().stream().filter(DocumentModel.Table.class::isInstance).map(DocumentModel.Table.class::cast).findFirst().orElseThrow();
+        assertEquals(who, table.rows().get(1).get(1));
+        assertEquals(List.of(0, who.indexOf("• are"), who.indexOf("• take"), who.indexOf("◦"), who.indexOf("Ask")),
+                table.cutsOf(1, 1).stream().map(DocumentModel.Table.Cut::at).toList(), "the print model says where each block begins");
+        assertEquals(List.of(), table.cutsOf(1, 0), "a cell of one block has no cut");
+        assertEquals(List.of(0, "Take one tablet a day. ".length()), table.cutsOf(2, 1).stream().map(DocumentModel.Table.Cut::at).toList());
+
+        Assumptions.assumeTrue(TypstCompiler.locate().isPresent(), "typst is not installed");
+        LayoutOracle.Geometry geometry = new LayoutOracle.Geometry(612, 792, 72, 72, 468, 648);
+        GreedyFxOracle greedy = onFx(() -> new GreedyFxOracle(DocumentFonts.SERIF, DocumentFonts.MONO));
+        Path folder = Files.createDirectories(root.resolve("typst-blocks"));
+        Path source = folder.resolve("page-blocks.typ");
+        Files.writeString(source, TypstWriter.write(model, TypstPdf.setup(settings), TypstWriter.Labels.WORDS), StandardCharsets.UTF_8);
+        LayoutOracle.Layout typst = new TypstOracle(folder, source, DocumentFonts.extractTo(folder.resolve("fonts")),
+                (text, unit, mono, bold, italic) -> supplyOnFx(() -> greedy.width(text, unit, mono, bold, italic))).layout(units, geometry);
+        assertEquals(List.of(), typst.notes());
+        onFx(() -> {
+            surface.layoutLines(typst, units);
+            return null;
+        });
+        List<PageStackView.Placed> placed = onFx(() -> surface.linesOn(0, geometry.contentLeft(), geometry.contentWidth(), geometry.bandHeight()));
+        List<javafx.scene.Node> drawn = placed.stream().map(PageStackView.Placed::node).filter(network.ike.komet.document.print.PageTableRow.class::isInstance).toList();
+        assertEquals(3, drawn.size(), "the header and two rows");
+        // the row's second cell: its lines in the order the page sets them
+        List<RichTextArea> lines = onFx(() -> {
+            javafx.scene.layout.Region row = (javafx.scene.layout.Region) drawn.get(1);
+            new javafx.scene.Scene(new javafx.scene.layout.StackPane(row), 468, 400);
+            row.resize(468, row.prefHeight(468));
+            row.layout();
+            return row.getChildrenUnmodifiable().stream().filter(RichTextArea.class::isInstance).map(RichTextArea.class::cast)
+                    .filter(text -> text.getLayoutX() > 468 / 4.0).sorted(java.util.Comparator.comparingDouble(javafx.scene.Node::getLayoutY)).toList();
+        });
+        List<String> texts = onFx(() -> lines.stream().map(text -> text.getModel().getPlainText(0).strip()).toList());
+        assertEquals("Do not take it if you:", texts.get(0), "each block begins a line of its own: " + texts);
+        assertEquals("• are allergic to it", texts.get(1));
+        assertTrue(texts.get(2).startsWith("• take any of these medicines,"), texts.toString());
+        int nested = texts.indexOf("◦ a first medicine");
+        assertTrue(nested > 3, "the long item runs over lines: " + texts);
+        assertEquals("Ask your doctor first.", texts.getLast());
+        double edge = onFx(() -> lines.get(0).getLayoutX());
+        assertEquals(edge, onFx(() -> lines.get(1).getLayoutX()), 0.01, "an item of the cell's list stands at the cell's inset");
+        assertTrue(onFx(() -> lines.get(3).getLayoutX()) > edge + 4, "an item's later line begins under its text, past its mark");
+        assertTrue(onFx(() -> lines.get(nested).getLayoutX()) > edge + 12, "an item of a list within a list stands further in");
+        assertEquals(edge, onFx(() -> lines.getLast().getLayoutX()), 0.01);
+        double pitch = onFx(() -> lines.get(3).getLayoutY() - lines.get(2).getLayoutY());
+        assertTrue(onFx(() -> lines.get(1).getLayoutY() - lines.get(0).getLayoutY()) > pitch + 1, "the list stands off from the paragraph over it");
+        assertTrue(onFx(() -> lines.getLast().getLayoutY() - lines.get(nested).getLayoutY()) > pitch + 1, "and the paragraph under it from the list");
+    }
+
+    @Test
     void thePagesReadARowAsThePrintModelDoesHoweverItsSourceIsLaidOut() throws Exception {
         StoredDocument document = stored("page-cells", """
                 :topic-id: page-cells
