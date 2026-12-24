@@ -311,10 +311,21 @@ public final class DocumentSharing {
 
     /** As {@link #report(Node, Gesture, boolean, String)}, under a title of its own. */
     static void report(Node from, String title, boolean done, String message) {
+        report(from, title, done, message, message);
+    }
+
+    /**
+     * As {@link #report(Node, String, boolean, String)}, with words of its own for the toast. A
+     * toast is one line that does not wrap, so a sentence too long for one line is kept for the
+     * list, and the toast says in short what happened and where the rest is.
+     *
+     * @param toast the toast's words; {@code null} for a line in the list and no toast
+     */
+    static void report(Node from, String title, boolean done, String message, String toast) {
         LOG.info("{}: {}", title, message);
         AlertStreams.getRoot().dispatch(AlertObject.makeOutcome(done, title, message));
-        if (from != null && from.getScene() != null && from.getScene().getWindow() != null) {
-            new Toast(from).show(done ? Toast.Status.SUCCESS : Toast.Status.FAILURE, message);
+        if (toast != null && from != null && from.getScene() != null && from.getScene().getWindow() != null) {
+            new Toast(from).show(done ? Toast.Status.SUCCESS : Toast.Status.FAILURE, toast);
         }
     }
 

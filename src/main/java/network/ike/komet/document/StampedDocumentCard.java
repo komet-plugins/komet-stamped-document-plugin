@@ -2005,7 +2005,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         statusLine.setText(replaced + (replaced == 1 ? " match replaced" : " matches replaced")
                 + (leftAsIs == 0 ? "." : "; " + leftAsIs + (leftAsIs == 1 ? " left as it stands" : " left as they stand")
                 + ", in a caption, a heading, a table cell or a marked phrase: Edit block changes " + (leftAsIs == 1 ? "it." : "those."))
-                + (replaced == 0 ? "" : " Commit records the edits; Discard… takes them back."));
+                + (replaced == 0 ? "" : (commits() ? " Commit records the edits;" : " Save keeps the edits;") + " Discard… takes them back."));
     }
 
     /**
@@ -3112,6 +3112,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             pendingBar.showSigned(signsAnnotations());
         }
         pendingBar.committable(DocumentEditor.committable(shown));
+        replaceEvery.getTooltip().setText("Put these words in place of every match, as edits you can " + keepWord() + " or discard");
         pendingBar.show(pendingEdit, loaded.restorable(), edited, editedDocuments,
                 members.values().stream().filter(Loaded::pending).allMatch(Loaded::saved));
         askAboutUnsaved();
@@ -3135,7 +3136,8 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         statusDetail = status(shown, tail
                 + (children == 0 ? "" : "; " + children + " included document(s) shown in place")
                 + (lost.isEmpty() ? "" : "; " + lost)
-                + (edited == 0 ? "" : "; " + edited + " line(s) edited in Komet, uncommitted: Commit, below, records them in git")
+                + (edited == 0 ? "" : "; " + edited + " line(s) edited in Komet, "
+                + (commits() ? "uncommitted: Commit, below, records them in git" : "pending: Save, below, keeps them"))
                 + (repoRoot == null || shownPath == null || !Files.isRegularFile(repoRoot.resolve(shownPath))
                 ? "; no working tree holds the file: Open file… to annotate" : ""));
         Tooltip detail = new Tooltip(statusDetail);
@@ -3782,7 +3784,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
 
     private void renameBookmark(DocumentBookmarks.Placed bookmark) {
         Optional<String> name = askBookmarkName("Rename Bookmark",
-                bookmark.shared() ? "The bookmark's new name, written into its anchor in the document as an edit you can commit or discard." : "The bookmark's new name.",
+                bookmark.shared() ? "The bookmark's new name, written into its anchor in the document as an edit you can " + keepWord() + " or discard." : "The bookmark's new name.",
                 bookmark.name());
         if (name.isEmpty() || name.get().equals(bookmark.name())) {
             return;
@@ -3809,8 +3811,8 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         }
         forget(bookmark.local());
         bookmarksChanged();
-        status("Shared \u201c" + bookmark.name() + "\u201d: the anchor [[" + id + "]] is written into its line, an edit you can commit or discard."
-                + " Every reader has it once it is committed.");
+        status("Shared \u201c" + bookmark.name() + "\u201d: the anchor [[" + id + "]] is written into its line, an edit you can " + keepWord() + " or discard."
+                + " Every reader has it once it is " + (commits() ? "committed." : "saved."));
     }
 
     private void moveBookmark(DocumentBookmarks.Placed bookmark) {
@@ -3842,7 +3844,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         confirm.setTitle("Remove Shared Bookmark");
         confirm.getDialogPane().setId("stampedDocumentRemoveBookmarkDialog");
         confirm.setHeaderText("Remove \u201c" + bookmark.name() + "\u201d from the document?");
-        confirm.setContentText("Its anchor [[" + bookmark.id() + "]] is taken out of the line, an edit you can commit or discard. "
+        confirm.setContentText("Its anchor [[" + bookmark.id() + "]] is taken out of the line, an edit you can " + keepWord() + " or discard. "
                 + "A cross-reference to it would no longer find it.");
         ButtonType remove = new ButtonType("Remove");
         confirm.getButtonTypes().setAll(remove, ButtonType.CANCEL);
@@ -5423,6 +5425,19 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         return shown != null && VertexMaterializer.textRevision(shown.commit());
     }
 
+    /**
+     * Whether the shown document's edit is recorded by a git commit. When it is not, Save alone
+     * keeps it, and what the card says of keeping an edit says save (IKE-Network/ike-issues#1502).
+     */
+    private boolean commits() {
+        return shown == null || DocumentEditor.committable(shown);
+    }
+
+    /** The card's word for keeping an edit of the shown document, as in "an edit you can commit or discard". */
+    private String keepWord() {
+        return commits() ? "commit" : "save";
+    }
+
     /** Moves the shown document, saved only in this knowledge base, to the Trash. */
     private void moveToTrash() {
         if (shown == null) {
@@ -6957,8 +6972,20 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         return surface.editBlock(blockNid);
     }
 
-    /** A saved block edit: the action's result, and what a structured block wrote of what it states, when it did. */
-    private record Saved(dev.ikm.komet.actions.KometActionResult result, Optional<String> wrote) {
+    /** A saved block edit: the action's result, and what writing a structured block's knowledge came to, when it states any. */
+    private record Saved(dev.ikm.komet.actions.KometActionResult result, Optional<StructuredBlockKind.Written> wrote) {
+    }
+
+    /**
+     * Tells the person, on this card, of each block whose text was saved while a change someone
+     * else has pending kept what it states out of the knowledge base (IKE-Network/ike-issues#1501).
+     * Call on the JavaFX thread.
+     *
+     * @param written what writing the blocks' knowledge came to
+     */
+    public void tellBlocked(List<StructuredBlockKind.Written> written) {
+        BlockKnowledge.tellBlocked(host, written.stream().filter(StructuredBlockKind.Written::blocked)
+                .map(StructuredBlockKind.Written::message).toList());
     }
 
     /**
@@ -6989,7 +7016,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                     }
                     StructuredBlockKind.Source source = StructuredBlockKind.Source.of(text);
                     return new Saved(result, StructuredBlocks.style(source.parameters()).flatMap(StructuredBlocks::kindFor)
-                            .flatMap(kind -> kind.write(source, block.nid(), previous, view, edit)));
+                            .flatMap(kind -> BlockKnowledge.write(anchor, kind, source, block.nid(), previous, view, edit)));
                 })
                 .whenComplete((saved, failure) -> Platform.runLater(() -> {
                     if (failure != null) {
@@ -7012,8 +7039,9 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                             .map(Map.Entry::getKey).findFirst().orElse(null);
                     open(anchor, report, null, changed);
                     saved.wrote().ifPresent(wrote -> {
-                        LOG.info("Block {} of {} saved: {}", block.nid(), anchor.idString(), wrote);
-                        statusLine.setText(wrote);
+                        LOG.info("Block {} of {} saved: {}", block.nid(), anchor.idString(), wrote.message());
+                        statusLine.setText(wrote.message());
+                        tellBlocked(List.of(wrote));
                     });
                 }));
     }
@@ -7135,8 +7163,8 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         confirm.setTitle("Delete Block");
         confirm.getDialogPane().setId("stampedDocumentDeleteBlockDialog");
         confirm.setHeaderText("Delete this " + block.get().kind().name().toLowerCase() + " of " + block.get().members().size()
-                + " line" + (block.get().members().size() == 1 ? "" : "s") + "?\nIt leaves the document as your pending edit: Commit records "
-                + "the removal in git, Discard… brings it back.");
+                + " line" + (block.get().members().size() == 1 ? "" : "s") + "?\nIt leaves the document as your pending edit: "
+                + (commits() ? "Commit records the removal in git" : "Save keeps the removal") + ", Discard… brings it back.");
         confirm.initOwner(window());
         Optional<ButtonType> choice = confirm.showAndWait();
         if (choice.isEmpty() || choice.get() != ButtonType.OK) {
@@ -7551,8 +7579,15 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         }
         PublicId anchor = shown.anchor();
         statusLine.setText("Restoring …");
-        record Found(int restored, List<DocumentEditor.Restorable> waiting) { }
-        CompletableFuture.supplyAsync(() -> new Found(DocumentEditor.restore(anchor), DocumentEditor.restorable(anchor)))
+        EditCoordinateRecord edit = editCoordinate();
+        ViewCalculator view = view();
+        record Found(int restored, List<DocumentEditor.Restorable> waiting, List<StructuredBlockKind.Written> stated) { }
+        CompletableFuture.supplyAsync(() -> {
+                    int restored = DocumentEditor.restore(anchor);
+                    // Discard… took the edit's knowledge with it: the restored blocks state theirs again.
+                    return new Found(restored, DocumentEditor.restorable(anchor),
+                            restored == 0 ? List.of() : BlockKnowledge.stateEdited(anchor, view, edit));
+                })
                 .whenComplete((found, failure) -> Platform.runLater(() -> {
                     if (failure != null) {
                         Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
@@ -7560,17 +7595,17 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                         LOG.warn("Restoring the edit of {} failed", anchor, cause);
                         return;
                     }
+                    tellBlocked(found.stated());
                     if (found.restored() == 0 && found.waiting().isEmpty()) {
-                        open(anchor, "Nothing to restore: no discarded edit of this document differs from what is committed.", null);
+                        open(anchor, PendingEditBar.nothingToRestore(commits()), null);
                         return;
                     }
                     open(anchor, restoredReport(found.restored()), () -> resolve(anchor, found.waiting(), 0, found.restored()));
                 }));
     }
 
-    private static String restoredReport(int restored) {
-        return restored == 0 ? "" : "Restored the edit of " + restored + " block(s) as pending over the latest commit; check the"
-                + " edited lines against what the commit changed, then choose Commit or Discard… in the bar above.";
+    private String restoredReport(int restored) {
+        return PendingEditBar.restored(restored, commits());
     }
 
     /** Asks the person where each waiting edit goes, one at a time, and restores it there. */
@@ -7589,7 +7624,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             surface.highlight(edit.target(), true);
             Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
             confirm.setTitle("Restore Edit");
-            confirm.setHeaderText("A commit rewrote the block this edit was made in. Restore the edit over the highlighted block?");
+            confirm.setHeaderText((commits() ? "A commit" : "A save") + " rewrote the block this edit was made in. Restore the edit over the highlighted block?");
             TextArea lines = new TextArea(editText);
             lines.setEditable(false);
             lines.setPrefRowCount(Math.min(6, Math.max(2, edit.lines().size())));
@@ -7608,7 +7643,16 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             return;
         }
         long target = chosen.get();
-        CompletableFuture.supplyAsync(() -> DocumentEditor.restore(anchor, Map.of(edit.index(), target)))
+        EditCoordinateRecord coordinate = editCoordinate();
+        ViewCalculator view = view();
+        List<StructuredBlockKind.Written> stated = java.util.Collections.synchronizedList(new ArrayList<>());
+        CompletableFuture.supplyAsync(() -> {
+                    int restored = DocumentEditor.restore(anchor, Map.of(edit.index(), target));
+                    if (restored > 0) {
+                        stated.addAll(BlockKnowledge.stateEdited(anchor, view, coordinate));
+                    }
+                    return restored;
+                })
                 .whenComplete((restored, failure) -> Platform.runLater(() -> {
                     if (failure != null) {
                         Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
@@ -7616,6 +7660,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                         LOG.warn("Restoring an edit of {} over block {} failed", anchor, target, cause);
                         return;
                     }
+                    tellBlocked(List.copyOf(stated));
                     open(anchor, restoredReport(restoredSoFar + restored),
                             () -> resolve(anchor, waiting, at + 1, restoredSoFar + restored));
                 }));
@@ -7650,7 +7695,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         Alert ask = new Alert(Alert.AlertType.CONFIRMATION);
         ask.setTitle("Restore Edit");
         ask.setHeaderText(edit.candidates().isEmpty() ? "No block of this kind is left to restore the edit over."
-                : "A commit rewrote the block this edit was made in, and more than one block could be it, or none. Pick the block"
+                : (commits() ? "A commit" : "A save") + " rewrote the block this edit was made in, and more than one block could be it, or none. Pick the block"
                 + " to restore the edit over, or cancel to keep it restorable.");
         TextArea lines = new TextArea(editText);
         lines.setEditable(false);
@@ -7684,9 +7729,9 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         long lines = editedLines;
         ButtonType discardEdits = new ButtonType("Discard", javafx.scene.control.ButtonBar.ButtonData.OK_DONE);
         ButtonType keepEdits = new ButtonType("Keep Edits", javafx.scene.control.ButtonBar.ButtonData.CANCEL_CLOSE);
-        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION, PendingEditBar.discardConsequence(pending.size()), discardEdits, keepEdits);
+        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION, PendingEditBar.discardConsequence(pending.size(), commits()), discardEdits, keepEdits);
         confirm.setTitle("Discard Edits");
-        confirm.setHeaderText(PendingEditBar.discardQuestion(lines, pending.size()));
+        confirm.setHeaderText(PendingEditBar.discardQuestion(lines, pending.size(), commits()));
         confirm.getDialogPane().setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);   // the words wrap; none is cut off
         confirm.getDialogPane().setId("stampedDocumentDiscardDialog");
         // Enter keeps the edits: what cannot be seen again once lost is never the default.
@@ -7699,15 +7744,23 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         discard(anchor, pending, lines);
     }
 
-    /** Discards the pending edits of documents, and puts their files back as last committed. */
+    /**
+     * Discards the pending edits of documents, with the knowledge their structured blocks added
+     * for them, and puts their files back as last committed.
+     */
     private void discard(PublicId anchor, List<PublicId> pending, long lines) {
         pendingBar.setDisable(true);
+        EditCoordinateRecord edit = editCoordinate();
+        ViewCalculator view = view();
+        List<StructuredBlockKind.Written> restated = java.util.Collections.synchronizedList(new ArrayList<>());
         CompletableFuture.supplyAsync(() -> {
             List<String> left = new ArrayList<>();
             for (PublicId edited : pending) {
                 // A document kept only in this knowledge base has no file to put back.
                 Optional<Path> root = SharedDocuments.keptHereOnly(edited) ? Optional.empty() : DocumentFiles.rootOf(edited);
                 DocumentEditor.cancel(edited);
+                // Knowledge an earlier, saved edit left pending is written again from the text as it now reads.
+                restated.addAll(BlockKnowledge.restate(edited, view, edit));
                 // The file goes back as last committed too, or a saved edit would be read from it again.
                 if (root.isPresent()) {
                     DocumentFiles.Saved reverted = uncheck(() -> DocumentFiles.revert(edited, root.get()));
@@ -7722,6 +7775,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             pendingBar.clearMessage();
             open(anchor, failure != null ? "Could not discard the edit: " + (failure.getCause() != null ? failure.getCause() : failure).getMessage()
                     : PendingEditBar.discarded(lines) + (left.isEmpty() ? "" : " " + left), null);
+            tellBlocked(List.copyOf(restated));
         }));
     }
 
@@ -7763,12 +7817,13 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             ask.getDialogPane().setId("stampedDocumentUnsavedDialog");
             ask.setHeaderText("Komet stopped before it saved " + what + ".");
             if (changed.isEmpty()) {
-                ask.setContentText("Save writes the edit into its file. Discard puts the document and its file back as last"
-                        + " committed, and Restore as pending brings the edit back. Later leaves the edit here, not saved.");
+                ask.setContentText((commits() ? "Save writes the edit into its file. Discard puts the document and its file back as last committed"
+                        : "Save keeps the edit in the document. Discard puts the document back as last saved")
+                        + ", and Restore as pending brings the edit back. Later leaves the edit here, not saved.");
                 ask.getButtonTypes().setAll(save, discardEdits, later);
             } else {
                 ask.setContentText(String.join(", ", changed) + " changed after Komet read it, so saving would overwrite"
-                        + " that change. Discard puts the document back as last committed and leaves the file as it is."
+                        + " that change. Discard puts the document back as last " + (commits() ? "committed" : "saved") + " and leaves the file as it is."
                         + " Later leaves the edit here, not saved.");
                 ask.getButtonTypes().setAll(discardEdits, later);
             }

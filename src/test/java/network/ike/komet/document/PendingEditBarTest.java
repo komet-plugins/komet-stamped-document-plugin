@@ -103,21 +103,22 @@ class PendingEditBarTest {
 
     @Test
     void theSummaryCountsTheEditedLinesAndTheDocumentsTheyAreIn() {
-        assertEquals("1 line edited", PendingEditBar.summary(1, 1));
-        assertEquals("12 lines edited", PendingEditBar.summary(12, 1));
-        assertEquals("12 lines edited in 2 documents", PendingEditBar.summary(12, 2));
-        assertEquals("Edit not committed", PendingEditBar.summary(0, 1), "an edit that only removed lines leaves none to count");
+        assertEquals("1 line edited", PendingEditBar.summary(1, 1, true));
+        assertEquals("12 lines edited", PendingEditBar.summary(12, 1, true));
+        assertEquals("12 lines edited in 2 documents", PendingEditBar.summary(12, 2, true));
+        assertEquals("Edit not committed", PendingEditBar.summary(0, 1, true), "an edit that only removed lines leaves none to count");
+        assertEquals("12 lines edited", PendingEditBar.summary(12, 1, false), "a count says the same however the document is kept");
     }
 
     @Test
     void theQuestionBeforeDiscardingSaysHowManyEditedLinesWillBeLost() {
-        assertEquals("Discard the 3 edited lines?", PendingEditBar.discardQuestion(3, 1));
-        assertEquals("Discard the 1 edited line?", PendingEditBar.discardQuestion(1, 1));
-        assertEquals("Discard the 7 edited lines in 2 documents?", PendingEditBar.discardQuestion(7, 2));
-        assertEquals("Discard the edit that is not committed?", PendingEditBar.discardQuestion(0, 1), "an edit that only removed lines");
+        assertEquals("Discard the 3 edited lines?", PendingEditBar.discardQuestion(3, 1, true));
+        assertEquals("Discard the 1 edited line?", PendingEditBar.discardQuestion(1, 1, true));
+        assertEquals("Discard the 7 edited lines in 2 documents?", PendingEditBar.discardQuestion(7, 2, true));
+        assertEquals("Discard the edit that is not committed?", PendingEditBar.discardQuestion(0, 1, true), "an edit that only removed lines");
         assertEquals("The document and its file will read as last committed. Restore as pending brings the discarded edit back.",
-                PendingEditBar.discardConsequence(1));
-        assertTrue(PendingEditBar.discardConsequence(2).startsWith("The documents and their files will read"));
+                PendingEditBar.discardConsequence(1, true));
+        assertTrue(PendingEditBar.discardConsequence(2, true).startsWith("The documents and their files will read"));
         assertEquals("Discarded 1 edited line. Restore as pending brings it back.", PendingEditBar.discarded(1));
         assertEquals("Discarded 2 edited lines. Restore as pending brings them back.", PendingEditBar.discarded(2));
         assertEquals("Discarded the edit. Restore as pending brings it back.", PendingEditBar.discarded(0));
@@ -174,6 +175,68 @@ class PendingEditBarTest {
             return states;
         });
         assertEquals(List.of("2 lines edited save=true", "2 lines edited, saved save=false", "restorable: save shown=false"), seen);
+    }
+
+    /**
+     * A document Save keeps was never committed, and one kept in the knowledge base alone has no
+     * file: nothing the bar or its dialog says of it has commit or file in it, and what it says of
+     * a document in git is as it was (IKE-Network/ike-issues#1502).
+     */
+    @Test
+    void theWordsOfADocumentSaveKeepsSaySaveAndNameNoFile() throws Exception {
+        List<String> kept = new java.util.ArrayList<>(List.of(
+                PendingEditBar.summary(0, 1, false),
+                PendingEditBar.discardQuestion(0, 1, false),
+                PendingEditBar.discardQuestion(2, 1, false),
+                PendingEditBar.discardConsequence(1, false),
+                PendingEditBar.discardConsequence(2, false),
+                PendingEditBar.saveHint(false),
+                PendingEditBar.restoreHint(false),
+                PendingEditBar.discardHint(false),
+                PendingEditBar.restored(2, false),
+                PendingEditBar.nothingToRestore(false)));
+        assertEquals("Edit not saved", kept.get(0));
+        assertEquals("Discard the edit that is not saved?", kept.get(1));
+        assertEquals("Discard the 2 edited lines?", kept.get(2));
+        assertEquals("The document will read as last saved. Restore as pending brings the discarded edit back.", kept.get(3));
+        assertEquals("The documents will read as last saved. Restore as pending brings the discarded edit back.", kept.get(4));
+        assertEquals("Discard the edits that are not saved, so the document reads as it was last saved. You are asked first.", kept.get(7));
+        assertEquals("Nothing to restore: no discarded edit of this document differs from what is saved.", kept.get(9));
+        // what the bar itself shows, once it is told the document is kept with Save
+        kept.addAll(onFx(() -> {
+            PendingEditBar bar = new PendingEditBar(new Asked());
+            bar.committable(false);
+            bar.show(true, true, 0, 1, false);
+            return List.of(((javafx.scene.control.Label) node(bar, "stampedDocumentEditedBadge")).getText(),
+                    ((javafx.scene.control.Button) node(bar, "stampedDocumentSave")).getTooltip().getText(),
+                    ((javafx.scene.control.Button) node(bar, "stampedDocumentRestore")).getTooltip().getText(),
+                    ((javafx.scene.control.Button) node(bar, "stampedDocumentDiscard")).getTooltip().getText());
+        }));
+        for (String words : kept) {
+            String lower = words.toLowerCase(java.util.Locale.ROOT);
+            assertTrue(!lower.contains("commit") && !lower.contains("file") && !lower.contains("git"), words);
+        }
+        assertEquals("Edit not saved", kept.get(10));
+
+        // a document in git reads as before
+        List<String> inGit = onFx(() -> {
+            PendingEditBar bar = new PendingEditBar(new Asked());
+            bar.committable(false);
+            bar.committable(true);                         // the card shows another document
+            bar.show(true, true, 0, 1, false);
+            return List.of(((javafx.scene.control.Label) node(bar, "stampedDocumentEditedBadge")).getText(),
+                    ((javafx.scene.control.Button) node(bar, "stampedDocumentSave")).getTooltip().getText(),
+                    ((javafx.scene.control.Button) node(bar, "stampedDocumentRestore")).getTooltip().getText(),
+                    ((javafx.scene.control.Button) node(bar, "stampedDocumentDiscard")).getTooltip().getText());
+        });
+        assertEquals(List.of("Edit not committed",
+                "Write the document with your edits into its file, without committing them. Komet also saves every edited document when it quits.",
+                "Bring back the lines of an edit that was discarded, or that a commit left out, as a pending edit of the document as now committed",
+                "Discard the edits that are not committed, so the document reads as it was last committed. You are asked first."), inGit);
+        assertEquals("Restored the edit of 2 block(s) as pending over the latest commit; check the edited lines against what the commit"
+                + " changed, then choose Commit or Discard… in the bar above.", PendingEditBar.restored(2, true));
+        assertEquals("Nothing to restore: no discarded edit of this document differs from what is committed.", PendingEditBar.nothingToRestore(true));
+        assertEquals("", PendingEditBar.restored(0, false));
     }
 
     @Test

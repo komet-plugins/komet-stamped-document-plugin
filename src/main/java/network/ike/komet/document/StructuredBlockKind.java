@@ -164,18 +164,54 @@ public interface StructuredBlockKind {
      * Writes the knowledge a block of this kind states, after the block's text was saved: a
      * decision tree as a version of its tree semantic, an ANF statement as a statement of its block,
      * a complex concept as a version of its specification. The versions are uncommitted, by the edit's
-     * author, kept or cancelled with the document's edit. A kind whose blocks state nothing the
-     * store keeps writes nothing.
+     * author. They are published or discarded with the author's other unpublished changes, and
+     * Discard… of the document's edit takes back those the edit added, which is why the card and
+     * the assistant's tools call this through {@link BlockKnowledge#write}, never directly. A kind
+     * whose blocks state nothing the store keeps writes nothing.
      *
      * @param source the block's source as saved
      * @param block  the nid of the block's element semantic, which an ANF statement references
      * @param previous the block's text before this edit, empty for a new block
      * @param view   the view its identifiers are read under
      * @param edit   whose change it is, in which module and on which path
-     * @return a sentence for the person, empty when the kind writes nothing
+     * @return what the write came to, empty when the kind writes nothing
      */
-    default Optional<String> write(Source source, long block, Optional<String> previous, ViewCalculator view, dev.ikm.tinkar.coordinate.edit.EditCoordinate edit) {
+    default Optional<Written> write(Source source, long block, Optional<String> previous, ViewCalculator view, dev.ikm.tinkar.coordinate.edit.EditCoordinate edit) {
         return Optional.empty();
+    }
+
+    /**
+     * What writing a block's knowledge came to.
+     *
+     * @param message a sentence for the person: what was written, or why nothing was
+     * @param blocked whether a change someone else has pending kept the knowledge from being
+     *                written. The block's text is saved all the same, so the document then says
+     *                what the knowledge base does not, and nothing in the text shows it: the
+     *                person is told (IKE-Network/ike-issues#1501). It is {@code false} when
+     *                nothing was written for a reason the text itself gives, such as a name the
+     *                knowledge base lacks.
+     */
+    record Written(String message, boolean blocked) {
+
+        /**
+         * A write that was made, or that the block's own text kept from being made.
+         *
+         * @param message a sentence for the person
+         * @return what the write came to, not blocked
+         */
+        public static Written of(String message) {
+            return new Written(message, false);
+        }
+
+        /**
+         * A write that a change someone else has pending kept from being made.
+         *
+         * @param message a sentence for the person, naming the change in the way
+         * @return what the write came to, blocked
+         */
+        public static Written blocked(String message) {
+            return new Written(message, true);
+        }
     }
 
     /**

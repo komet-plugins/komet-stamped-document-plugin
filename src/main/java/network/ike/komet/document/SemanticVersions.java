@@ -49,10 +49,18 @@ public final class SemanticVersions {
     /**
      * What writing a version did: why nothing was written, or whether the version replaced the
      * author's own uncommitted one.
+     *
+     * @param refusal         why nothing was written; empty when the version was written
+     * @param replacedPending whether the version replaced the author's own uncommitted one
+     * @param blocked         whether the refusal is that a version by someone else is pending
      */
-    public record Versioned(Optional<String> refusal, boolean replacedPending) {
+    public record Versioned(Optional<String> refusal, boolean replacedPending, boolean blocked) {
         static Versioned refused(String why) {
-            return new Versioned(Optional.of(why), false);
+            return new Versioned(Optional.of(why), false, false);
+        }
+
+        static Versioned blocked(String why) {
+            return new Versioned(Optional.of(why), false, true);
         }
     }
 
@@ -84,7 +92,7 @@ public final class SemanticVersions {
         Optional<Transaction> pending = Optional.empty();
         if (head.uncommitted()) {
             if (head.stamp().authorNid() != edit.getAuthorNidForChanges() && !shared) {
-                return Versioned.refused(notWritten + "a version by " + StampNames.name(view, head.stamp().authorNid())
+                return Versioned.blocked(notWritten + "a version by " + StampNames.name(view, head.stamp().authorNid())
                         + " is pending; it is committed or cancelled before anyone else writes the " + what + ".");
             }
             pending = Transaction.forVersion(head);
@@ -96,7 +104,7 @@ public final class SemanticVersions {
             SemanticRecord updated = record.with(new SemanticVersionRecord(record, stamp, fields)).build();
             transaction.addComponent(updated);
             EntityService.get().putEntity(updated);
-            return new Versioned(Optional.empty(), pending.isPresent());
+            return new Versioned(Optional.empty(), pending.isPresent(), false);
         } catch (RuntimeException e) {
             if (pending.isEmpty()) {
                 transaction.cancel();

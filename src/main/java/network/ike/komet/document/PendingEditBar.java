@@ -110,7 +110,7 @@ final class PendingEditBar extends HBox {
         });
         save.setId("stampedDocumentSave");
         save.getStyleClass().add("stamped-pending-quiet");
-        save.setTooltip(new Tooltip("Write the document with your edits into its file, without committing them. Komet also saves every edited document when it quits."));
+        save.setTooltip(new Tooltip(saveHint(true)));
         save.setMinWidth(Region.USE_PREF_SIZE);
         save.setOnAction(e -> host.savePending());
         commit.setId("stampedDocumentCommit");
@@ -120,12 +120,12 @@ final class PendingEditBar extends HBox {
         commit.setOnAction(e -> host.commitPending(message.getText() == null ? "" : message.getText().strip(), sign.isSelected()));
         restore.setId("stampedDocumentRestore");
         restore.getStyleClass().add("stamped-pending-quiet");
-        restore.setTooltip(new Tooltip("Bring back the lines of an edit that was discarded, or that a commit left out, as a pending edit of the document as now committed"));
+        restore.setTooltip(new Tooltip(restoreHint(true)));
         restore.setMinWidth(Region.USE_PREF_SIZE);
         restore.setOnAction(e -> host.restorePending());
         discard.setId("stampedDocumentDiscard");
         discard.getStyleClass().add("stamped-pending-quiet");
-        discard.setTooltip(new Tooltip("Discard the edits that are not committed, so the document reads as it was last committed. You are asked first."));
+        discard.setTooltip(new Tooltip(discardHint(true)));
         discard.setMinWidth(Region.USE_PREF_SIZE);
         discard.setOnAction(e -> host.discardPending());
         gap.setMinWidth(4);
@@ -143,7 +143,7 @@ final class PendingEditBar extends HBox {
      * @param saved      whether the files hold every pending edit
      */
     void show(boolean pending, boolean restorable, long lines, int documents, boolean saved) {
-        summary.setText(pending ? summary(lines, documents) + (saved ? ", saved" : "") : "An earlier edit can be restored");
+        summary.setText(pending ? summary(lines, documents, committable) + (saved ? ", saved" : "") : "An earlier edit can be restored");
         save.setDisable(saved);
         for (Region control : new Region[] {message, sign, save, commit, discard}) {
             boolean shows = pending && (committable || control == save || control == discard);
@@ -182,13 +182,54 @@ final class PendingEditBar extends HBox {
     }
 
     /**
-     * Whether the shown document can be committed: a document read from a folder without git has
-     * no Commit, message or signing, and Save keeps its edit (IKE-Network/ike-issues#1313).
+     * Whether the shown document can be committed: a document read from a folder without git, and
+     * one kept in this knowledge base alone, have no Commit, message or signing, and Save keeps
+     * their edit (IKE-Network/ike-issues#1313). The bar's words follow it: for such a document
+     * they say save where a document in git has commit (IKE-Network/ike-issues#1502).
      *
      * @param can whether it can
      */
     void committable(boolean can) {
         committable = can;
+        save.getTooltip().setText(saveHint(can));
+        restore.getTooltip().setText(restoreHint(can));
+        discard.getTooltip().setText(discardHint(can));
+    }
+
+    /**
+     * What Save's tooltip says.
+     *
+     * @param committable whether the document's edit is recorded by a git commit; false when Save alone keeps it
+     * @return the tooltip
+     */
+    static String saveHint(boolean committable) {
+        return committable
+                ? "Write the document with your edits into its file, without committing them. Komet also saves every edited document when it quits."
+                : "Save the document with your edits. Until you save, the edits are pending and Discard… takes them back.";
+    }
+
+    /**
+     * What Restore as pending's tooltip says.
+     *
+     * @param committable whether the document's edit is recorded by a git commit; false when Save alone keeps it
+     * @return the tooltip
+     */
+    static String restoreHint(boolean committable) {
+        return committable
+                ? "Bring back the lines of an edit that was discarded, or that a commit left out, as a pending edit of the document as now committed"
+                : "Bring back the lines of an edit that was discarded, or that a save left out, as a pending edit of the document as now saved";
+    }
+
+    /**
+     * What Discard…'s tooltip says.
+     *
+     * @param committable whether the document's edit is recorded by a git commit; false when Save alone keeps it
+     * @return the tooltip
+     */
+    static String discardHint(boolean committable) {
+        return committable
+                ? "Discard the edits that are not committed, so the document reads as it was last committed. You are asked first."
+                : "Discard the edits that are not saved, so the document reads as it was last saved. You are asked first.";
     }
 
     /** Empties the message, after its commit was made or another document was opened. */
@@ -203,15 +244,17 @@ final class PendingEditBar extends HBox {
 
     /**
      * How much is edited, for the bar: "1 line edited", "12 lines edited in 2 documents". An edit
-     * that only removed lines leaves none to count, and reads "Edit not committed".
+     * that only removed lines leaves none to count, and reads "Edit not committed", or "Edit not
+     * saved" for a document Save keeps.
      *
-     * @param lines     the lines edited and not yet committed
-     * @param documents the documents they are in
+     * @param lines       the lines edited and not yet committed
+     * @param documents   the documents they are in
+     * @param committable whether the document's edit is recorded by a git commit; false when Save alone keeps it
      * @return the summary
      */
-    static String summary(long lines, int documents) {
+    static String summary(long lines, int documents, boolean committable) {
         if (lines <= 0) {
-            return "Edit not committed";
+            return committable ? "Edit not committed" : "Edit not saved";
         }
         return lines + (lines == 1 ? " line edited" : " lines edited") + (documents > 1 ? " in " + documents + " documents" : "");
     }
@@ -220,25 +263,56 @@ final class PendingEditBar extends HBox {
      * The question asked before discarding, naming what will be lost: "Discard the 3 edited
      * lines?".
      *
-     * @param lines     the lines edited and not yet committed
-     * @param documents the documents they are in
+     * @param lines       the lines edited and not yet committed
+     * @param documents   the documents they are in
+     * @param committable whether the document's edit is recorded by a git commit; false when Save alone keeps it
      * @return the question
      */
-    static String discardQuestion(long lines, int documents) {
-        String what = lines <= 0 ? "the edit that is not committed"
+    static String discardQuestion(long lines, int documents, boolean committable) {
+        String what = lines <= 0 ? (committable ? "the edit that is not committed" : "the edit that is not saved")
                 : lines == 1 ? "the 1 edited line" : "the " + lines + " edited lines";
         return "Discard " + what + (lines > 0 && documents > 1 ? " in " + documents + " documents" : "") + "?";
     }
 
     /**
-     * What discarding does, said under the question.
+     * What discarding does, said under the question. A document Save keeps was never committed,
+     * and one kept in this knowledge base alone has no file, so its words name neither.
      *
-     * @param documents the documents the pending edits are in
+     * @param documents   the documents the pending edits are in
+     * @param committable whether the document's edit is recorded by a git commit; false when Save alone keeps it
      * @return the consequence
      */
-    static String discardConsequence(int documents) {
-        return (documents > 1 ? "The documents and their files" : "The document and its file") + " will read as last committed. "
-                + "Restore as pending brings the discarded edit back.";
+    static String discardConsequence(int documents, boolean committable) {
+        String reads = committable
+                ? (documents > 1 ? "The documents and their files" : "The document and its file") + " will read as last committed. "
+                : (documents > 1 ? "The documents" : "The document") + " will read as last saved. ";
+        return reads + "Restore as pending brings the discarded edit back.";
+    }
+
+    /**
+     * What the status line says once a discarded edit is restored as pending.
+     *
+     * @param restored    the blocks whose edit was restored
+     * @param committable whether the document's edit is recorded by a git commit; false when Save alone keeps it
+     * @return the report; empty when nothing was restored
+     */
+    static String restored(int restored, boolean committable) {
+        if (restored == 0) {
+            return "";
+        }
+        return "Restored the edit of " + restored + " block(s) as pending over " + (committable
+                ? "the latest commit; check the edited lines against what the commit changed, then choose Commit or Discard… in the bar above."
+                : "the document as last saved; check the edited lines against what was saved since, then choose Save or Discard… in the bar above.");
+    }
+
+    /**
+     * What the status line says when Restore as pending finds no edit to bring back.
+     *
+     * @param committable whether the document's edit is recorded by a git commit; false when Save alone keeps it
+     * @return the report
+     */
+    static String nothingToRestore(boolean committable) {
+        return "Nothing to restore: no discarded edit of this document differs from what is " + (committable ? "committed." : "saved.");
     }
 
     /**

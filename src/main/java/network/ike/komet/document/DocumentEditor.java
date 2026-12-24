@@ -1190,7 +1190,11 @@ public final class DocumentEditor {
     }
 
     /**
-     * Cancels the document's pending edit, so the document reads as committed again.
+     * Cancels the document's pending edit, so the document reads as committed again, and takes
+     * back the knowledge its structured blocks added for it ({@link BlockKnowledge#withdraw},
+     * IKE-Network/ike-issues#1501). A block whose knowledge was pending before the edit is
+     * written again by {@link BlockKnowledge#restate}, which the caller runs where a view is at
+     * hand.
      *
      * @param anchor the document anchor's id
      * @return whether there was a pending edit to cancel
@@ -1198,8 +1202,10 @@ public final class DocumentEditor {
     public static synchronized boolean cancel(PublicId anchor) {
         Optional<Transaction> transaction = pending(anchor);
         if (transaction.isPresent()) {
-            GitDocumentMaterializer.load(anchor, true).ifPresent(pending -> keep(anchor, pending));
+            Optional<GitDocumentMaterializer.StoredDocument> discarded = GitDocumentMaterializer.load(anchor, true);
+            discarded.ifPresent(pending -> keep(anchor, pending));
             transaction.get().cancel();
+            BlockKnowledge.withdraw(anchor, transaction.get(), discarded);
         }
         return transaction.isPresent();
     }
@@ -1653,10 +1659,13 @@ public final class DocumentEditor {
         SemanticEntityVersion pendingVersion = pendingVersion(anchor);
         long author = pendingVersion.stamp().authorNid();
         long path = pendingVersion.stamp().pathNid();
-        old.cancel();
-        for (int i = 0; i < edited.size(); i++) {
-            editBlock(anchor, edited.get(i), texts.get(i), author, path);
-        }
+        // The edit goes on in a new transaction: what its blocks added to the knowledge base stays the edit's.
+        BlockKnowledge.carrying(anchor, old, () -> {
+            old.cancel();
+            for (int i = 0; i < edited.size(); i++) {
+                editBlock(anchor, edited.get(i), texts.get(i), author, path);
+            }
+        });
         return Settlement.REBASED;
     }
 
