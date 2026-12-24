@@ -149,6 +149,48 @@ public final class DocumentSurfaceView {
         /** Saves an in-place edit of a block as the person's pending edit. */
         void saveEdit(StoredBlock block, String text);
 
+        /**
+         * Saves the words typed into a block where it is read, as the person's pending edit, and reads the document again.
+         *
+         * @param block the block
+         * @param text  the block's source as typed
+         * @param done  told {@code null} once the document is read again, or why the words were not saved
+         */
+        default void saveTyped(StoredBlock block, String text, java.util.function.Consumer<String> done) {
+            saveEdit(block, text);
+            done.accept(null);
+        }
+
+        /**
+         * Saves the words typed into a block before this returns, and does not read the document again: for a card
+         * that is closing, or Komet quitting.
+         *
+         * @param block the block
+         * @param text  the block's source as typed
+         * @return whether the words are saved
+         */
+        default boolean saveTypedAtOnce(StoredBlock block, String text) {
+            return false;
+        }
+
+        /**
+         * Writes one file of the document as the lines given, as the person's pending edit, and reads the document
+         * again: a paragraph begun with Enter, two joined with Backspace, a block left without words removed.
+         *
+         * @param member the showing whose file it is
+         * @param lines  the file's lines as they are to stand
+         * @param done   told {@code null} once the document is read again, or why the file is as it was
+         */
+        default void rewriteFile(DocumentAssembly.Member member, List<String> lines, java.util.function.Consumer<String> done) {
+            done.accept("This view does not begin or join paragraphs.");
+        }
+
+        /** Takes back the last pending edit of the document shown. */
+        default void undoEdit() { }
+
+        /** Makes again the last pending edit that was taken back. */
+        default void redoEdit() { }
+
         /** Inserts a new block after the block the selection starts in, as the person's pending edit, and opens it for editing when the entry says so. */
         default void insertAfterSelection(DocumentInserts.Insertion insertion) { }
 
@@ -405,6 +447,11 @@ public final class DocumentSurfaceView {
     private final MenuItem deleteItem = new MenuItem("Delete block…");
     private final Menu insertMenu = new Menu("Insert");
     private final Menu formatMenu = new Menu("Format");
+    /** Format's marks, which need words selected, and its choice of what the block is, which needs a paragraph or a heading. */
+    private final List<MenuItem> markItems = new ArrayList<>();
+    private final List<javafx.scene.control.RadioMenuItem> blockItems = new ArrayList<>();
+    private final MenuItem raiseItem = new MenuItem("Raise level");
+    private final MenuItem lowerItem = new MenuItem("Lower level");
     /** The menu of a block in edit: the inline marks, each with its key. */
     private final ContextMenu editingMenu = new ContextMenu();
     private final Map<View, CheckMenuItem> viewItems = new LinkedHashMap<>();
@@ -495,6 +542,27 @@ public final class DocumentSurfaceView {
             // model change; the section at the top is read once they have.
             javafx.application.Platform.runLater(() -> javafx.application.Platform.runLater(this::updateRunningHead));
         });
+        // Undo and Redo, wherever the keyboard stands in the document: a block in edit, or a field, has its own
+        surface.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, e -> {
+            boolean raise = RAISE_LEVEL.match(e);
+            boolean level = raise || LOWER_LEVEL.match(e);
+            if (!level && (e.getCode() != javafx.scene.input.KeyCode.Z || !e.isShortcutDown() || e.isAltDown()) || editing != null
+                    || e.getTarget() instanceof javafx.scene.control.TextInputControl) {
+                return;
+            }
+            for (Node at = e.getTarget() instanceof Node node ? node : null; at != null && at != surface; at = at.getParent()) {
+                if (at instanceof javafx.scene.control.TextInputControl) {
+                    return;
+                }
+            }
+            e.consume();
+            if (level) {
+                shiftHeading(raise ? -1 : 1);                       // a heading moves with its subsections
+                return;
+            }
+            boolean again = e.isShiftDown();
+            whenTyped(again ? host::redoEdit : host::undoEdit);
+        });
         popover.setAutoHide(false);
         popover.setAutoFix(true);
         hoverDelay.setOnFinished(e -> showPopover());
@@ -513,6 +581,9 @@ public final class DocumentSurfaceView {
         }
         if (editing != null) {
             cancelEdit(editing);
+        }
+        if (view == View.READING) {
+            saveTyped();                                          // the view come to reads the document as stored
         }
         view = wanted;
         hidePopover();
@@ -640,15 +711,18 @@ public final class DocumentSurfaceView {
         DocumentAssembly.Member member;
         /** Whether the area is where its block is found by nid: the block's first showing that can be edited. */
         boolean byBlock;
-        final StoredBlock block;
-        final List<StoredLine> lines;
-        final LineRunModel.Spec spec;
+        /** The block, its lines and what they draw: as the document was last read, and for a block being typed in, as typed. */
+        StoredBlock block;
+        List<StoredLine> lines;
+        LineRunModel.Spec spec;
+        /** The typing in the area's text, for a block of prose in the Reading view that can be edited; null for any other area. */
+        Typist typist;
         /** The control that draws the area; {@code null} for a bare unit. */
         final RichTextArea area;
         /** The area's column in the surface, the control and what stands with it; {@code null} for a bare unit. */
         final VBox holder;
         final boolean editable;
-        final String section;
+        String section;
         /** The caption drawn with the block, as it reads: a label, not text of the area, so Find reads it here. */
         String captionText = "";
         /**
@@ -804,7 +878,11 @@ public final class DocumentSurfaceView {
             }
             area = ledger ? surface.horizontalScroll().area() : new RichTextArea();
             holder = new VBox();
-            area.setEditable(false);
+            if (typedNext != null && !ledger) {
+                typist = new Typist(this, typedNext, typedNotesFrom);
+                typedNext = null;
+            }
+            area.setEditable(typist != null);                     // a block of prose is typed in where it is read
             area.setWrapText(!ledger);
             area.setUseContentHeight(true);
             area.setDisplayCaret(true);                           // a click leaves a caret where it landed, as in any text; it shows in the text that has the focus
@@ -813,6 +891,9 @@ public final class DocumentSurfaceView {
             area.getStyleClass().add("doc-prose-block");
             holder.getProperties().put(MarkdownRichText.BLOCK_SHOWN, shown);
             wire(this, area, () -> model);
+            if (typist != null) {
+                typist.listen();
+            }
             // A selection held off a window fails every layout of the control, so an area keeps one only while attached.
             area.sceneProperty().addListener((obs, was, is) -> {
                 if (is == null) {
@@ -833,7 +914,7 @@ public final class DocumentSurfaceView {
             if (area == null) {
                 return;                                          // a bare unit draws nothing
             }
-            model = spec.build(decoration(this));
+            model = typist == null ? spec.build(decoration(this)) : spec.build(decoration(this), typist);
             applying = true;
             try {
                 area.setModel(model);
@@ -971,6 +1052,785 @@ public final class DocumentSurfaceView {
         }
     }
 
+    // ── typing where the text is read ─────────────────────────────────────────
+
+    /**
+     * How the block now being drawn is typed in: how its kind draws its lines before their inline markup is read, and
+     * how many characters at the start of what it draws are the view's own, a list item's marker, an admonition's label.
+     */
+    private record TypedAs(StoredBlock block, java.util.function.Function<List<StoredLine>, LineRunModel.Spec> drawn, int fixed) { }
+
+    /** Set by a kind's branch of {@link #draw} for the area it is about to add, and taken by that area. */
+    private TypedAs typedAs;
+    /** As {@link #typedAs}, for the area being made, with the count its block's footnotes are numbered from. */
+    private TypedAs typedNext;
+    private int typedNotesFrom;
+    /** By showing and block: the areas being typed in when the document was read again, each to go on as its block's area. */
+    private final Map<String, Area> typedBefore = new HashMap<>();
+    /** The area whose text had the keyboard when the document was read again, and where its caret stood. */
+    private Area typedFocus;
+    private SelectionSegment typedSelection;
+    /** The typing whose words are not yet saved, in the order it was done. */
+    private final java.util.LinkedHashSet<Typist> unsaved = new java.util.LinkedHashSet<>();
+    /** The typing whose save is on its way: one at a time, each read back before the next is sent. */
+    private Typist saving;
+    /** The typing that waits for a paragraph it asked for, while what is typed is held for that paragraph. */
+    private Typist holding;
+    /** What was typed while a paragraph was being begun, to be typed where the caret then stands. */
+    private final StringBuilder typedAhead = new StringBuilder();
+    /** What waits for the typed words to be saved before it goes on: a command that reads the document as stored. */
+    private final List<Runnable> afterTyping = new ArrayList<>();
+    /** How long a person rests before the words they typed are saved. */
+    static final Duration TYPING_REST = Duration.millis(900);
+    private final PauseTransition typingRest = new PauseTransition(TYPING_REST);
+
+    {
+        typingRest.setOnFinished(e -> saveTyped());
+    }
+
+    /** Says how the block being drawn is typed in, for the area its kind is about to add in the Reading view. */
+    private void typedAs(StoredBlock block, java.util.function.Function<List<StoredLine>, LineRunModel.Spec> drawn, int fixed) {
+        typedAs = print || target != areas ? null : new TypedAs(block, drawn, fixed);
+    }
+
+    /**
+     * The blocks a block's lines are read as, between a paragraph before them and one after: what a change typed in
+     * the block's text leaves as it was. A line that came to read as a title, a list item or a delimiter would make
+     * the block another kind, or a part of its neighbour.
+     */
+    static String shapeOf(List<String> lines) {
+        List<String> file = new ArrayList<>(List.of("Before.", ""));
+        file.addAll(lines);
+        file.add("");
+        file.add("After.");
+        StringBuilder shape = new StringBuilder();
+        for (Block block : design.knowledge.stamp.adoc.dialect.IkeDialectParser.parse(file).blocks()) {
+            // a heading's title is its words, which typing changes; its level is not
+            shape.append(block.kind()).append('|').append(block.level()).append('|').append(block.parameters()).append('|')
+                    .append(block.kind() == Block.Kind.SECTION ? "" : block.title()).append('\n');
+        }
+        return shape.toString();
+    }
+
+    /**
+     * The typing in one block of the Reading view. A paragraph, a list item, an admonition or a
+     * heading of one line is typed in where it is read: each change of its text is written in the block's source
+     * ({@link ProseTyping}), and the source is saved as the person's pending edit when they rest
+     * or leave the block, as a mark is. Enter begins a paragraph and Backspace at the start joins
+     * two; <em>Edit block</em> still opens the source, for what is not words.
+     */
+    private final class Typist implements LineRunModel.Typing {
+        final Area area;
+        java.util.function.Function<List<StoredLine>, LineRunModel.Spec> drawn;
+        final int fixed;
+        int notesFrom;
+        /** The typing itself, from the first change. */
+        ProseTyping session;
+        /** The source sent to be saved, until the save is read back. */
+        String sent;
+        /** A removal was refused in this turn of the application thread: what was to take its place stays out. */
+        boolean refused;
+        /** The last save was refused: nothing is sent again until the text changes. */
+        boolean failed;
+        /** The block's text is not typed in where it stands, which was said once. */
+        boolean untypable;
+        /** The block's file is being written with this typing's words, a paragraph begun or joined: the reading that follows draws the block anew. */
+        boolean handed;
+
+        Typist(Area area, TypedAs as, int notesFrom) {
+            this.area = area;
+            this.drawn = as.drawn();
+            this.fixed = as.fixed();
+            this.notesFrom = notesFrom;
+        }
+
+        /** The block's lines as the view draws them: as its kind does, their inline markup read, each concept as its chip. */
+        ProseTyping.Read read(List<StoredLine> lines) {
+            LineRunModel.Spec raw = drawn.apply(lines);
+            if (raw.paragraphs().size() != 1) {
+                return null;
+            }
+            LineRunModel.Inlined inlined = onScreen(raw).inlined(network.ike.komet.document.print.InlineText.Numbering.after(notesFrom), assembly.reading(area.member));
+            return new ProseTyping.Read(raw, inlined, inlined.spec().withInlines(text -> conceptChips(text, false)));
+        }
+
+        /** The keys that are the surface's to act on, and the save when the keyboard leaves. */
+        void listen() {
+            RichTextArea rta = area.area;
+            rta.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, e -> {
+                if (area == editing || rta.getModel() != area.model) {
+                    return;                                         // a block in edit has its own keys
+                }
+                boolean plain = !e.isShortcutDown() && !e.isControlDown() && !e.isAltDown() && !e.isMetaDown();
+                switch (e.getCode()) {
+                    case ENTER -> {
+                        e.consume();                                // the text is one paragraph: Enter begins another
+                        if (plain) {
+                            enter();
+                        }
+                    }
+                    case BACK_SPACE -> {
+                        if (plain && (atStart() || emptied())) {
+                            e.consume();
+                            backspaceAtStart();
+                        }
+                    }
+                    case DELETE -> {
+                        if (plain && emptied()) {
+                            e.consume();
+                            backspaceAtStart();
+                        }
+                    }
+                    default -> { }
+                }
+            });
+            rta.focusedProperty().addListener((obs, was, is) -> {
+                if (!is && session != null) {
+                    // once the keyboard has settled: a reading of the document takes it and gives it back
+                    javafx.application.Platform.runLater(() -> {
+                        if (!rta.isFocused()) {
+                            left();
+                        }
+                    });
+                }
+            });
+        }
+
+        /** Whether the block's text is typed in now; the typing begins with the first change. */
+        private boolean ready() {
+            if (session != null) {
+                return true;
+            }
+            if (untypable || view != View.READING || past || area == editing || area.block == null || area.source != null || area.parts != null
+                    || leftOutShown() || area.lines.isEmpty()) {
+                return false;
+            }
+            Optional<ProseTyping> begun;
+            try {
+                begun = ProseTyping.begin(this::read, area.lines, fixed, DocumentSurfaceView::shapeOf, area.spec.plainText());
+            } catch (RuntimeException unread) {
+                LOG.warn("Typing could not begin in block {}", area.block.nid(), unread);
+                begun = Optional.empty();
+            }
+            if (begun.isEmpty()) {
+                untypable = true;
+                host.status("This block's text is not typed in where it stands: Edit block opens its source.");
+                return false;
+            }
+            session = begun.get();
+            return true;
+        }
+
+        @Override
+        public LineRunModel.Typed removed(int from, int to) {
+            if (holding != null || !ready()) {
+                refuse();
+                return null;
+            }
+            ProseTyping.Change change = session.remove(from, to);
+            if (change == null) {
+                refuse();
+            }
+            return done(change);
+        }
+
+        @Override
+        public LineRunModel.Typed inserted(int at, String text) {
+            if (holding != null) {
+                typedAhead.append(text);                           // typed after Enter: it is for the paragraph that is being begun
+                return null;
+            }
+            if (refused || !ready()) {
+                return null;
+            }
+            return done(session.insert(at, text));
+        }
+
+        /** A removal that was refused: what the same keystroke would put in its place stays out too. */
+        private void refuse() {
+            refused = true;
+            javafx.application.Platform.runLater(() -> refused = false);
+        }
+
+        private LineRunModel.Typed done(ProseTyping.Change change) {
+            if (change == null) {
+                if (session != null && !session.refusal().isEmpty()) {
+                    host.status(session.refusal());
+                }
+                return null;
+            }
+            if (change.spec() != null) {
+                area.spec = change.spec();
+                area.lines = session.lines();
+                failed = false;
+                unsaved.add(this);
+                typingRest.playFromStart();
+            }
+            return new LineRunModel.Typed(change.spec(), change.caret());
+        }
+
+        /** Whether words are typed here that the store does not have, and can be sent to it. */
+        boolean owes() {
+            return session != null && !failed && !handed && session.dirty() && !session.empty();
+        }
+
+        /** Sends the words typed to be saved. */
+        void send() {
+            sent = session.text();
+            host.saveTyped(area.block, sent, refusal -> typedSaved(this, refusal));
+        }
+
+        /** Ends the typing: the block's source is another's to save from here, an editor's or a mark's. */
+        void end() {
+            session = null;
+            sent = null;
+            failed = false;
+            untypable = false;
+            unsaved.remove(this);
+        }
+
+        /** The keyboard left the block: its words are saved now, and a block left without words has its words back. */
+        void left() {
+            if (session == null || handed || holding == this || area.holder == null || area.holder.getScene() == null) {
+                return;
+            }
+            if (session.empty()) {
+                if (session.revert()) {
+                    show();
+                    host.status("A block is not left without words, so its words are back: Backspace in the empty block, or Delete block, removes it.");
+                }
+                unsaved.remove(this);
+                return;
+            }
+            if (session.dirty()) {
+                saveTyped();
+            }
+        }
+
+        /** Shows the typing's text in the control. */
+        private void show() {
+            area.spec = session.spec();
+            area.lines = session.lines();
+            boolean was = applying;
+            applying = true;
+            try {
+                area.model.show(area.spec);
+            } finally {
+                applying = was;
+            }
+        }
+
+        /**
+         * The block is drawn again from the store while it is typed in: the typing goes on in the
+         * area it stands in, over the block's lines as stored, with the words typed since they
+         * were sent.
+         *
+         * @return whether it goes on; false when the block is to be drawn anew
+         */
+        boolean adopt(DocumentAssembly.Member member, StoredBlock block, List<StoredLine> stored, TypedAs as, int notesNow, String section) {
+            // a heading's area is under its own title, which its typing changes
+            if (session == null || handed || as.fixed() != fixed || area.block == null || block.kind() != area.block.kind()
+                    || !(block.kind() == Block.Kind.SECTION || java.util.Objects.equals(section, area.section)) || area.holder == null) {
+                return false;
+            }
+            boolean typedSince = session.dirty() && (sent == null || !session.text().equals(sent));
+            DocumentAssembly.Member memberBefore = area.member;
+            java.util.function.Function<List<StoredLine>, LineRunModel.Spec> drawnBefore = drawn;
+            int notesBefore = notesFrom;
+            area.member = member;
+            drawn = as.drawn();
+            notesFrom = notesNow;
+            if (!session.rebase(stored, typedSince)) {
+                area.member = memberBefore;
+                drawn = drawnBefore;
+                notesFrom = notesBefore;
+                return false;
+            }
+            area.block = block;
+            area.section = section;
+            area.lines = session.lines();
+            area.spec = session.spec();
+            area.introducers = null;
+            boolean was = applying;
+            applying = true;
+            try {
+                area.model.restyle(area.spec);
+            } finally {
+                applying = was;
+            }
+            if (session.dirty()) {
+                unsaved.add(this);
+            }
+            return true;
+        }
+
+        /** Takes on the words typed in the area this block was drawn in before, which could not go on as it was. */
+        boolean resume(Typist before) {
+            if (before.session == null || !ready() || !session.take(before.session.lines())) {
+                return false;
+            }
+            show();
+            unsaved.add(this);
+            typingRest.playFromStart();
+            return true;
+        }
+
+        // ── paragraphs begun and joined ──────────────────────────────────────
+
+        /** Where the caret stands in the text when nothing is selected; -1 otherwise. */
+        private int caret() {
+            SelectionSegment at = area.area.getSelection();
+            return at == null || !at.isCollapsed() ? -1 : at.getCaret().offset();
+        }
+
+        /** Whether the caret stands before the block's first word. */
+        private boolean atStart() {
+            int at = caret();
+            return at >= 0 && at <= Math.min(fixed, area.model.getPlainText(0).length());
+        }
+
+        /** Whether the block has no words left. */
+        private boolean emptied() {
+            return session != null && session.empty();
+        }
+
+        /** The block's file as it stands, and where the block's lines are in it: {@code [from, to)}. */
+        private record InFile(List<String> lines, int from, int to) { }
+
+        private Optional<InFile> inFile() {
+            List<StoredLine> own = session.stored();
+            List<StoredLine> file = area.member.document().lines();
+            int from = -1;
+            for (int i = 0; i < file.size() && from < 0; i++) {
+                if (file.get(i).nid() == own.getFirst().nid()) {
+                    from = i;
+                }
+            }
+            if (from < 0 || from + own.size() > file.size()) {
+                return Optional.empty();
+            }
+            for (int i = 0; i < own.size(); i++) {
+                if (file.get(from + i).nid() != own.get(i).nid()) {
+                    return Optional.empty();                      // the block's lines do not stand together in its file
+                }
+            }
+            return Optional.of(new InFile(file.stream().map(StoredLine::text).toList(), from, from + own.size()));
+        }
+
+        /** Enter: a paragraph begins where the caret stands, with the words after it; at the end of the text, a new one. */
+        void enter() {
+            if (holding != null) {
+                return;                                             // one is being begun
+            }
+            int at = caret();
+            if (at < 0) {
+                host.status("Enter begins a paragraph where the caret stands; with words selected it is not acted on.");
+                return;
+            }
+            if (!ready()) {
+                return;
+            }
+            if (area.block.kind() == Block.Kind.LIST_ITEM) {
+                host.status("Enter does not begin a list item yet: a list item is added in the document's file and committed in git.");
+                return;
+            }
+            holding = this;                                         // what is typed from here on is for the new paragraph
+            typedAhead.setLength(0);
+            if (saving != null) {
+                afterTyping.add(() -> enterAt(at));                 // the save on its way is read back first
+            } else {
+                enterAt(at);
+            }
+        }
+
+        private void enterAt(int at) {
+            Optional<InFile> file = session == null ? Optional.empty() : inFile();
+            if (file.isEmpty()) {
+                release("A paragraph cannot be begun here: the block's lines do not stand together in its file. Edit block opens the source.");
+                return;
+            }
+            List<String> own = session.lines().stream().map(StoredLine::text).toList();
+            List<String> target = new ArrayList<>(file.get().lines().subList(0, file.get().from()));
+            boolean atEnd = at >= session.shownLength();
+            if (session.empty()) {
+                release("The block has no words yet: type them, or press Backspace to remove the block.");
+                return;
+            }
+            if (atEnd) {
+                target.addAll(own);
+                target.add("");
+                target.add(DocumentInserts.PLACEHOLDER);
+            } else {
+                Optional<ProseTyping.Split> split = session.split(at);
+                if (split.isEmpty()) {
+                    release(at <= session.fixed() ? "Enter at the start of a block is not acted on: put the caret where the new paragraph is to begin."
+                            : "A paragraph cannot begin here: the place is inside marked words, or what follows would not read as a paragraph. Edit block opens the source.");
+                    return;
+                }
+                target.addAll(split.get().first());
+                target.add("");
+                target.addAll(split.get().second());
+            }
+            target.addAll(file.get().lines().subList(file.get().to(), file.get().lines().size()));
+            long block = area.block.nid();
+            rewrite(target, "Beginning a paragraph …", () -> typeAfter(block, atEnd));
+        }
+
+        /** Backspace before the first word: the paragraph joins the one before it; in a block with no words, the block is removed. */
+        void backspaceAtStart() {
+            if (holding != null || !ready()) {
+                return;
+            }
+            if (saving != null) {
+                host.status("The words just typed are being saved: press Backspace again.");
+                return;
+            }
+            Optional<InFile> file = inFile();
+            if (file.isEmpty()) {
+                host.status("The block cannot be joined or removed here: its lines do not stand together in its file. Edit block opens the source.");
+                return;
+            }
+            List<String> all = file.get().lines();
+            int from = file.get().from();
+            int to = file.get().to();
+            int index = areas.indexOf(area);
+            Area above = index > 0 ? areas.get(index - 1) : null;
+            if (session.empty()) {
+                // the block goes, with the blank line that parted it from what follows, or from what came before
+                List<String> target = new ArrayList<>(all.subList(0, from));
+                if (to < all.size() && all.get(to).isBlank()) {
+                    target.addAll(all.subList(to + 1, all.size()));
+                } else {
+                    if (!target.isEmpty() && target.getLast().isBlank()) {
+                        target.removeLast();
+                    }
+                    target.addAll(all.subList(to, all.size()));
+                }
+                long before = above == null || above.block == null ? 0 : above.block.nid();
+                rewrite(target, "Removing the empty block …", () -> typeAtEnd(before));
+                return;
+            }
+            StoredBlock mine = area.block;
+            StoredBlock theirs = above == null || above.member != area.member ? null : above.block;
+            if (mine.kind() != Block.Kind.PARAGRAPH || theirs == null || theirs.kind() != Block.Kind.PARAGRAPH || above.typist == null
+                    || from < 2 || !all.get(from - 1).isBlank() || all.get(from - 2).isBlank()
+                    || above.lines.isEmpty() || !all.get(from - 2).equals(above.lines.getLast().text())) {
+                host.status("Backspace at the start joins a paragraph to the paragraph before it: this block is not joined to the one before.");
+                return;
+            }
+            // the two are parted by one blank line: without it they are one paragraph, the words of the second after the first's
+            List<String> target = new ArrayList<>(all.subList(0, from - 1));
+            target.addAll(session.lines().stream().map(StoredLine::text).toList());
+            target.addAll(all.subList(to, all.size()));
+            long into = theirs.nid();
+            int at = above.spec.plainText().length() + 1;
+            rewrite(target, "Joining the paragraphs …", () -> typeAt(into, at));
+        }
+
+        /** Writes the block's file as the lines given, with this typing's words in them; the reading that follows draws the block anew. */
+        private void rewrite(List<String> target, String doing, Runnable afterwards) {
+            handed = true;
+            if (holding == null) {
+                holding = this;                                     // what is typed until the file is read again is typed where the caret then stands
+                typedAhead.setLength(0);
+            }
+            unsaved.remove(this);
+            host.status(doing);
+            host.rewriteFile(area.member, target, refusal -> {
+                handed = false;
+                if (refusal != null) {
+                    release(refusal);
+                    if (session != null && session.dirty()) {
+                        unsaved.add(this);
+                        typingRest.playFromStart();
+                    }
+                    return;
+                }
+                if (holding == this) {
+                    holding = null;
+                }
+                afterwards.run();
+            });
+        }
+
+        /** The paragraph was not begun: the typing goes on where it stood, with what was typed meanwhile. */
+        private void release(String why) {
+            handed = false;
+            if (holding == this) {
+                holding = null;
+            }
+            if (why != null) {
+                host.status(why);
+            }
+            typeAhead(area);
+        }
+    }
+
+    /** @return whether words typed in the Reading view are not yet saved, or a save of them is on its way */
+    boolean typingOwed() {
+        return saving != null || unsaved.stream().anyMatch(Typist::owes);
+    }
+
+    /**
+     * Runs a command once the words typed in the Reading view are saved: at once when none are
+     * owed. A command that reads the document as stored, a save, a commit, a print, goes through
+     * here, so it has the words typed a moment before it.
+     *
+     * @param command the command
+     */
+    public void whenTyped(Runnable command) {
+        if (!typingOwed()) {
+            command.run();
+            return;
+        }
+        afterTyping.add(command);
+        saveTyped();
+    }
+
+    /**
+     * Saves the words typed and not yet saved before this returns, and does not read the document
+     * again: for a card that is closing, or Komet quitting, where the words would be lost with the
+     * view. Words of a block whose save is on its way are left to that save.
+     */
+    void saveTypedAtOnce() {
+        typingRest.stop();
+        for (Typist typist : List.copyOf(unsaved)) {
+            if (typist != saving && typist.owes()) {
+                if (host.saveTypedAtOnce(typist.area.block, typist.session.text())) {
+                    typist.session.kept();
+                }
+                unsaved.remove(typist);
+            }
+        }
+    }
+
+    /** Saves the words typed and not yet saved, one block's at a time; what waits on them goes on when none are left. */
+    private void saveTyped() {
+        typingRest.stop();
+        if (saving != null) {
+            return;                                              // the next is sent when this one is read back
+        }
+        for (java.util.Iterator<Typist> each = unsaved.iterator(); each.hasNext(); ) {
+            Typist next = each.next();
+            each.remove();
+            if (next.owes()) {
+                saving = next;
+                next.send();
+                return;
+            }
+        }
+        List<Runnable> waiting = List.copyOf(afterTyping);
+        afterTyping.clear();
+        waiting.forEach(Runnable::run);
+    }
+
+    /** A block's typed words were saved and the document read again, or the save was refused. */
+    private void typedSaved(Typist typist, String refusal) {
+        String sent = typist.sent;
+        typist.sent = null;
+        if (saving == typist) {
+            saving = null;
+        }
+        if (refusal != null) {
+            typist.failed = true;
+            afterTyping.clear();                                  // what waited on these words does not go on without them
+            if (holding != null) {
+                holding.release(null);
+            }
+            host.status("The words typed were not saved: " + refusal);
+            return;
+        }
+        if (typist.session != null && typist.session.dirty()) {
+            if (typist.session.text().equals(sent)) {
+                typist.session.kept();                            // saved as sent, by a host that did not read the block back
+            } else if (typist.area.holder != null && typist.area.holder.getScene() != null || areas.contains(typist.area)) {
+                unsaved.add(typist);                              // words typed while the save was on its way
+            }
+        }
+        if (!afterTyping.isEmpty()) {
+            saveTyped();
+        } else if (unsaved.stream().anyMatch(Typist::owes)) {
+            typingRest.playFromStart();
+        }
+    }
+
+    /** Before a reading of the document shown: which blocks are being typed in, and where the keyboard stands. */
+    private void typingAtReading() {
+        if (assembly == null || view != View.READING) {
+            return;
+        }
+        javafx.scene.Scene scene = surface.getScene();
+        Node owner = scene == null ? null : scene.getFocusOwner();
+        for (Area area : areas) {
+            if (area.typist == null || area.block == null) {
+                continue;
+            }
+            if (area.typist.session != null && !area.typist.handed) {
+                typedBefore.put(showing(area.member) + ':' + area.block.nid(), area);
+            }
+            if (owner != null && area.area == owner) {
+                typedFocus = area;
+                typedSelection = area.area.getSelection();
+            }
+        }
+    }
+
+    /**
+     * After a reading: typing that could not go on in its area goes on in the block's new one, and
+     * the caret is back where it stood. The lines a reading leaves selected are drawn as a
+     * stretch of the text, which the next key would type over: in the text that has the keyboard
+     * the caret is put back in its place.
+     */
+    private void typedAgain() {
+        for (Area before : typedBefore.values()) {
+            Typist typist = before.typist;
+            if (areas.contains(before)) {
+                continue;                                         // kept as it stood, its lines as they were read before: its typing goes on
+            }
+            unsaved.remove(typist);
+            Area now = before.block == null ? null : areasByBlock.get(before.block.nid());
+            if (typist.session != null && typist.session.dirty() && (typist.sent == null || !typist.session.text().equals(typist.sent))) {
+                if (now == null || now == before || now.typist == null || !now.typist.resume(typist)) {
+                    LOG.warn("The words typed in block {} were not kept: the block changed while they were typed", before.block == null ? 0 : before.block.nid());
+                    host.status("The words just typed in a block were not kept: the block changed while they were typed.");
+                }
+            }
+            typist.session = null;
+        }
+        typedBefore.clear();
+        Area before = typedFocus;
+        SelectionSegment at = typedSelection;
+        typedFocus = null;
+        typedSelection = null;
+        if (before == null || view != View.READING) {
+            return;
+        }
+        Area now = areas.contains(before) ? before : before.block == null ? null : areasByBlock.get(before.block.nid());
+        if (now == null || now.area == null || now.model == null) {
+            return;
+        }
+        if (now != before) {
+            refocus = now.area;                                   // the block was drawn anew: the keyboard goes to where it now stands
+        }
+        if (exactRta != null || at == null) {
+            return;                                               // words were selected again, as after a mark
+        }
+        selectExactly(now, within(now, at.getAnchor()), within(now, at.getCaret()));
+    }
+
+    /** A place of a text, kept inside the text as it now stands. */
+    private static jfx.incubator.scene.control.richtext.TextPos within(Area area, jfx.incubator.scene.control.richtext.TextPos at) {
+        int paragraph = at == null ? 0 : Math.clamp(at.index(), 0, Math.max(0, area.model.size() - 1));
+        int offset = at == null || paragraph != at.index() ? 0 : Math.clamp(at.offset(), 0, area.model.getPlainText(paragraph).length());
+        return jfx.incubator.scene.control.richtext.TextPos.ofLeading(paragraph, offset);
+    }
+
+    /** Makes a stretch of an area's text, or a place in it, the reader's own selection. */
+    private void selectExactly(Area area, jfx.incubator.scene.control.richtext.TextPos anchor, jfx.incubator.scene.control.richtext.TextPos caret) {
+        exactRta = area.area;
+        exactArea = area;
+        exactModel = () -> area.model;
+        exactAnchor = anchor;
+        exactCaret = caret;
+        Optional<LineRun> run = area.model == null ? Optional.empty() : area.model.runAt(anchor);
+        int ordinal = run.map(r -> ordinal(area, r.nid())).orElse(-1);
+        if (ordinal >= 0) {
+            selection = new LineSelection(ordinal, ordinal);
+        }
+        focus(area);
+        render();
+        host.selectionChanged();
+    }
+
+    /** Puts the caret in a block's text, or selects a stretch of it, and gives the text the keyboard; then types what was typed ahead. */
+    private void typeIn(Area area, int anchor, int caret) {
+        if (area == null || area.area == null || area.model == null) {
+            holding = null;
+            typedAhead.setLength(0);
+            return;
+        }
+        selectExactly(area, within(area, jfx.incubator.scene.control.richtext.TextPos.ofLeading(0, anchor)),
+                within(area, jfx.incubator.scene.control.richtext.TextPos.ofLeading(0, caret)));
+        if (area.documentBlock != null && !area.documentBlock.isRealized()) {
+            reveal();                                             // the block is not near what is seen: the view goes to it
+        }
+        typeAhead(area);
+        Runnable give = () -> {
+            if (area.area.getScene() != null && !area.area.isFocused()) {
+                surface.holdingPlace(area.area::requestFocus);
+            }
+        };
+        give.run();
+        javafx.application.Platform.runLater(give);                // a row built on the next pulse joins the scene then
+    }
+
+    /**
+     * Puts the caret in the Reading view block one of the lines given is in, the first of them that is in a block of
+     * prose, and gives it the keyboard: where an edit that was taken back, or made again, changed the text. A caret
+     * that already stands in that block stays where it is.
+     *
+     * @param lines the lines, by nid
+     */
+    void typeInLine(List<Long> lines) {
+        if (view != View.READING) {
+            return;
+        }
+        for (long nid : lines) {
+            for (Area area : areas) {
+                if (area.typist != null && area.model != null && area.lines.stream().anyMatch(line -> line.nid() == nid)) {
+                    if (exactRta == area.area && !wordsSelected()) {
+                        typeIn(area, exactCaret.offset(), exactCaret.offset());
+                    } else {
+                        int end = area.model.getPlainText(0).length();
+                        typeIn(area, end, end);
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    /** After a paragraph was begun after a block: the caret goes to its first word, or its placeholder is selected to be typed over. */
+    private void typeAfter(long blockNid, boolean over) {
+        Area before = areasByBlock.get(blockNid);
+        int index = before == null ? -1 : areas.indexOf(before);
+        Area next = index >= 0 && index + 1 < areas.size() ? areas.get(index + 1) : null;
+        if (next == null || next.typist == null) {
+            typeIn(null, 0, 0);
+            return;
+        }
+        int from = Math.min(next.typist.fixed, next.model.getPlainText(0).length());
+        typeIn(next, from, over ? next.model.getPlainText(0).length() : from);
+    }
+
+    /** After two paragraphs were joined: the caret goes to where they meet. */
+    private void typeAt(long blockNid, int at) {
+        typeIn(areasByBlock.get(blockNid), at, at);
+    }
+
+    /** After an empty block was removed: the caret goes to the end of the block before it. */
+    private void typeAtEnd(long blockNid) {
+        Area area = blockNid == 0 ? null : areasByBlock.get(blockNid);
+        int end = area == null || area.model == null ? 0 : area.model.getPlainText(0).length();
+        typeIn(area != null && area.typist != null ? area : null, end, end);
+    }
+
+    /** Types what was typed while a paragraph was being begun, where the selection now stands in a block's text. */
+    private void typeAhead(Area area) {
+        String ahead = typedAhead.toString();
+        typedAhead.setLength(0);
+        if (ahead.isEmpty() || area == null || area.area == null || area.typist == null || exactRta != area.area || exactAnchor == null || exactCaret == null) {
+            return;
+        }
+        boolean forward = exactAnchor.compareTo(exactCaret) <= 0;
+        jfx.incubator.scene.control.richtext.TextPos end = area.area.replaceText(forward ? exactAnchor : exactCaret, forward ? exactCaret : exactAnchor, ahead);
+        if (end != null) {
+            exactAnchor = end;
+            exactCaret = end;
+            render();
+        }
+    }
+
     /** What the block being drawn again drew the last time, while it is drawn: a control that saved the block's text is found here. */
     private Drawn replacing;
     /** The node of the document that had the keyboard before this reading, and its selection when it is a text field. */
@@ -1081,12 +1941,18 @@ public final class DocumentSurfaceView {
         clearMarkedLines();                                      // what a switch marked is lines of the reading it was made in
         refocus = null;
         reselected = null;
+        typedBefore.clear();
+        typedFocus = null;
+        typedSelection = null;
         if (keep) {
+            typingAtReading();
             parkFocus();
             // a block that is kept must be as a reader's block is: one left open for editing, or with a note being
             // written beside it, would stay so with nothing to close it
             cancelEdit();
             closeComposer(false);
+        } else {
+            saveTyped();                                         // words typed in a document that is being put away are saved first
         }
         if (editing != null) {
             releaseEscape(editing);
@@ -1187,6 +2053,7 @@ public final class DocumentSurfaceView {
             }
         }
         selectAgain();
+        typedAgain();
         giveFocusBack();
     }
 
@@ -2024,10 +2891,21 @@ public final class DocumentSurfaceView {
                 if (print && nesting == 0) {
                     modelOrdinal++;
                 }
-                List<StoredLine> source = print ? null : headingSource(member, block);
-                Area area = addProse(member, block, heading.isEmpty() ? own : heading, paragraphs(heading.isEmpty() ? own : heading, " ", style,
-                        t -> captions.heading(block, t.replaceFirst("^=+\\s*", ""))), depth, source != null, block.title());
-                editsAsHeading(area, source);
+                List<StoredLine> headed = print ? null : headingSource(member, block);
+                // a section that contains no block yet is its heading alone, which is its source
+                List<StoredLine> written = own.stream().filter(l -> !l.text().isBlank()).toList();
+                List<StoredLine> source = headed != null || print || past || !children.isEmpty() || written.isEmpty() ? headed : written;
+                java.util.function.Function<List<StoredLine>, LineRunModel.Spec> read = lines -> paragraphs(lines, " ", style,
+                        t -> captions.heading(block, t.replaceFirst("^=+\\s*", "")));
+                // a heading that is its one line is typed in where it is read, after its number; one with an anchor or
+                // attributes of its own is edited as its source
+                boolean alone = source != null && heading.size() == 1 && source.size() == 1 && source.getFirst().nid() == heading.getFirst().nid();
+                if (alone) {
+                    typedAs(block, read, captions.heading(block, "").length());
+                }
+                Area area = addProse(member, block, heading.isEmpty() ? own : heading, read.apply(heading.isEmpty() ? own : heading), depth, source != null, block.title());
+                typedAs = null;
+                editsAsHeading(area, alone ? null : source);
                 if (print && area != null) {
                     area.chapter = block.level() + offsetOf(member) <= 1;     // a part or a top-level section, as the writer's level 1
                 }
@@ -2044,24 +2922,23 @@ public final class DocumentSurfaceView {
                     modelOrdinal++;
                 }
                 // a comment among a paragraph's lines, an end::brief[] under its last words, draws nothing, as it prints nothing
-                LineRunModel.Spec spec = paragraphs(own, " ", st.prose(), print ? DocumentSurfaceView::printProse
-                        : t -> t.strip().startsWith("//") ? "" : readingProse(t));
-                addProse(member, block, own, print ? spec : withoutEmptyLines(spec), depth, true, section);
+                java.util.function.Function<List<StoredLine>, LineRunModel.Spec> read = lines -> withoutEmptyLines(paragraphs(lines, " ", st.prose(),
+                        t -> t.strip().startsWith("//") ? "" : readingProse(t)));
+                typedAs(block, read, 0);
+                addProse(member, block, own, print ? paragraphs(own, " ", st.prose(), DocumentSurfaceView::printProse) : read.apply(own), depth, true, section);
+                typedAs = null;
             }
             case ADMONITION -> {
                 if (print && nesting == 0) {
                     modelOrdinal++;
                 }
                 String label = block.parameters().replaceAll("[\\[\\]]", "");
-                List<LineRunModel.Line> lines = new ArrayList<>();
-                for (int i = 0; i < own.size(); i++) {
-                    String text = prose(own.get(i).text());
-                    if (i == 0) {
-                        text = label + " — " + text.replaceFirst("^(NOTE|TIP|WARNING|IMPORTANT|CAUTION):\\s*", "");
-                    }
-                    lines.add(new LineRunModel.Line(own.get(i), text));
+                java.util.function.Function<List<StoredLine>, LineRunModel.Spec> read = lines -> admonition(label, lines);
+                if (children.isEmpty() && !own.isEmpty() && ADMONITION_LINE.matcher(own.getFirst().text()).find()) {
+                    typedAs(block, read, (label + " — ").length());       // one written on a line of its own words, NOTE: and what it says
                 }
-                Area area = addProse(member, block, own, new LineRunModel.Spec(List.of(new LineRunModel.Paragraph(lines, " ", st.prose()))), depth, true, section);
+                Area area = addProse(member, block, own, read.apply(own), depth, true, section);
+                typedAs = null;
                 if (area != null && area.area != null) {
                     area.area.setStyle("-fx-background-color: #FFF8E1; -fx-background-radius: 4;");
                 }
@@ -2129,15 +3006,12 @@ public final class DocumentSurfaceView {
                     return;
                 }
                 String marker = block.kind() == Block.Kind.BIBLIOGRAPHY_ENTRY ? "▪" : ordinalMarker(own, ordinal, print ? Math.max(0, listDepth - 1) : -1);
-                List<LineRunModel.Line> lines = new ArrayList<>();
-                for (int i = 0; i < own.size(); i++) {
-                    String text = MARKER.matcher(own.get(i).text()).replaceFirst("").strip();
-                    if (text.equals("+")) {
-                        text = "";
-                    }
-                    lines.add(new LineRunModel.Line(own.get(i), i == 0 ? marker + " " + text : text));
+                java.util.function.Function<List<StoredLine>, LineRunModel.Spec> read = lines -> item(marker, lines);
+                if (block.kind() == Block.Kind.LIST_ITEM && !own.isEmpty() && MARKER.matcher(own.getFirst().text()).find()) {
+                    typedAs(block, read, marker.length() + 1);
                 }
-                addProse(member, block, own, new LineRunModel.Spec(List.of(new LineRunModel.Paragraph(lines, " ", st.prose()))), depth, true, section);
+                addProse(member, block, own, read.apply(own), depth, true, section);
+                typedAs = null;
                 renderChildren(member, children, depth + 1, section);
             }
             case TABLE -> {
@@ -2618,6 +3492,9 @@ public final class DocumentSurfaceView {
                     if (editing != null) {
                         cancelEdit(editing);
                     }
+                    if (area.typist != null) {
+                        area.typist.end();
+                    }
                     host.saveEdit(area.block, String.join("\n", texts));
                     return true;
                 }
@@ -2927,6 +3804,9 @@ public final class DocumentSurfaceView {
         }
         reselect = null;
         clearExact();
+        if (block.typist != null) {
+            block.typist.end();
+        }
         host.saveEdit(block.block, String.join("\n", lines));
         return true;
     }
@@ -3999,6 +4879,35 @@ public final class DocumentSurfaceView {
         return !first.isEmpty() && (first.startsWith(".") || Character.isDigit(first.charAt(0))) ? ordinal + "." : bullet;
     }
 
+    /** An admonition written on a line of its own words, {@code NOTE:} and what it says. */
+    private static final Pattern ADMONITION_LINE = Pattern.compile("^(NOTE|TIP|WARNING|IMPORTANT|CAUTION):\\s");
+
+    /** An admonition's lines as they are drawn before their inline markup is read: its label, then its words. */
+    private LineRunModel.Spec admonition(String label, List<StoredLine> own) {
+        List<LineRunModel.Line> lines = new ArrayList<>();
+        for (int i = 0; i < own.size(); i++) {
+            String text = prose(own.get(i).text());
+            if (i == 0) {
+                text = label + " — " + text.replaceFirst("^(NOTE|TIP|WARNING|IMPORTANT|CAUTION):\\s*", "");
+            }
+            lines.add(new LineRunModel.Line(own.get(i), text));
+        }
+        return new LineRunModel.Spec(List.of(new LineRunModel.Paragraph(lines, " ", st.prose())));
+    }
+
+    /** A list item's lines as they are drawn before their inline markup is read: the item's marker, then its words. */
+    private LineRunModel.Spec item(String marker, List<StoredLine> own) {
+        List<LineRunModel.Line> lines = new ArrayList<>();
+        for (int i = 0; i < own.size(); i++) {
+            String text = MARKER.matcher(own.get(i).text()).replaceFirst("").strip();
+            if (text.equals("+")) {
+                text = "";
+            }
+            lines.add(new LineRunModel.Line(own.get(i), i == 0 ? marker + " " + text : text));
+        }
+        return new LineRunModel.Spec(List.of(new LineRunModel.Paragraph(lines, " ", st.prose())));
+    }
+
     private static String prose(String text) {
         String t = text.strip();
         if (t.endsWith("\\")) {
@@ -4843,12 +5752,33 @@ public final class DocumentSurfaceView {
 
     private Area addArea(DocumentAssembly.Member member, StoredBlock block, List<StoredLine> lines, LineRunModel.Spec read, int depth, boolean editable, String section,
                          boolean inline) {
+        int notesFrom = print || readingNotes == null ? 0 : readingNotes.last();
+        TypedAs as = typedAs != null && typedAs.block() == block ? typedAs : null;
+        typedAs = null;
         LineRunModel.Inlined inlined = inline ? (print ? read.inlined(printNotes, assembly.reading(member)) : onScreen(read).inlined(readingNotes, assembly.reading(member))) : null;
         // on screen a concept the prose names is drawn as its chip; a page prints its name, as the PDF does
         LineRunModel.Spec spec = inlined == null ? read : print ? inlined.spec() : inlined.spec().withInlines(text -> conceptChips(text, false));
         // a unit of the Page layout is bare: the oracles place it by its text and style, and its lines are built from it
         // a block that a tagged region cuts is read there and edited where its file is shown whole: an edit is of the whole block
-        Area area = new Area(member, block, lines, spec, editable && !past && held(member, block), section, print);
+        boolean edited = editable && !past && held(member, block);
+        if (as != null && inlined != null && edited && !print && target == areas && !leftOutShown() && read.paragraphs().size() == 1) {
+            // a block that was being typed in when the document was read again goes on in the area it stands in
+            String key = showing(member) + ':' + block.nid();
+            Area before = typedBefore.get(key);
+            if (before != null && before.typist.adopt(member, block, lines, as, notesFrom, section)) {
+                typedBefore.remove(key);
+                target.add(before);
+                areasByBlock.putIfAbsent(block.nid(), before);
+                before.byBlock = true;
+                beneath(before, member, lines, inlined, false);
+                before.holder.setPadding(new Insets(0, 0, 0, depth * 18));
+                return before;
+            }
+            typedNext = as;
+            typedNotesFrom = notesFrom;
+        }
+        Area area = new Area(member, block, lines, spec, edited, section, print);
+        typedNext = null;
         area.inline = inlined != null;
         target.add(area);
         if (print) {
@@ -4870,27 +5800,7 @@ public final class DocumentSurfaceView {
         if (leftOutShown() && !lines.isEmpty()) {
             conditions().leftOut(member, lines.getFirst().nid()).ifPresent(condition -> leftOut(area, condition));
         }
-        if (inlined != null) {
-            // a footnote's mark stands in the text; its words stand beneath the block, where the page has them at its foot
-            for (LineRunModel.FootNote foot : inlined.notes()) {
-                area.holder.getChildren().add(noteLabel(foot.note()));
-            }
-        }
-        // a footnote read into the text stands beneath it with its number, so the references line need not say it again
-        Node references = references(lines, inlined == null || inlined.notes().isEmpty());
-        if (references != null) {
-            area.holder.getChildren().add(references);
-        }
-        for (StoredLine line : lines) {
-            assembly.includeOf(member, line.nid()).filter(i -> !i.resolved()).ifPresent(include -> {
-                Label note = new Label("include " + include.target() + " — " + include.note());
-                note.setFont(SMALL);
-                note.setWrapText(true);
-                note.setStyle("-fx-text-fill: #b26a00;");
-                note.getStyleClass().add("stamped-document-include-note");
-                area.holder.getChildren().add(note);
-            });
-        }
+        beneath(area, member, lines, inlined, true);
         area.holder.setFillWidth(true);
         area.holder.setMinWidth(0);
         area.holder.setSpacing(2);
@@ -4934,6 +5844,48 @@ public final class DocumentSurfaceView {
                     }
                 });
         return area;
+    }
+
+    /** On a node beneath a block's text that is drawn from the block's lines, and so is drawn again when they are read again. */
+    private static final Object BENEATH = new Object();
+
+    /**
+     * Draws what stands beneath a block's text: its footnotes' words, its references, a note of an include that found
+     * nothing. For a block that is typed in and read again in the same area, what stood there is taken away first.
+     *
+     * @param fresh whether the area is new, with nothing beneath it yet
+     */
+    private void beneath(Area area, DocumentAssembly.Member member, List<StoredLine> lines, LineRunModel.Inlined inlined, boolean fresh) {
+        List<Node> under = new ArrayList<>();
+        if (inlined != null) {
+            // a footnote's mark stands in the text; its words stand beneath the block, where the page has them at its foot
+            for (LineRunModel.FootNote foot : inlined.notes()) {
+                under.add(noteLabel(foot.note()));
+            }
+        }
+        // a footnote read into the text stands beneath it with its number, so the references line need not say it again
+        Node references = references(lines, inlined == null || inlined.notes().isEmpty());
+        if (references != null) {
+            under.add(references);
+        }
+        for (StoredLine line : lines) {
+            assembly.includeOf(member, line.nid()).filter(i -> !i.resolved()).ifPresent(include -> {
+                Label note = new Label("include " + include.target() + " — " + include.note());
+                note.setFont(SMALL);
+                note.setWrapText(true);
+                note.setStyle("-fx-text-fill: #b26a00;");
+                note.getStyleClass().add("stamped-document-include-note");
+                under.add(note);
+            });
+        }
+        under.forEach(node -> node.getProperties().put(BENEATH, Boolean.TRUE));
+        javafx.collections.ObservableList<Node> children = area.holder.getChildren();
+        if (fresh) {
+            children.addAll(under);
+            return;
+        }
+        children.removeIf(node -> node.getProperties().containsKey(BENEATH));
+        children.addAll(children.indexOf(area.area) + 1, under);
     }
 
     /**
@@ -6811,7 +7763,7 @@ public final class DocumentSurfaceView {
         });
         // the marks are offered where a selection of words ends, and their keys act on it with no editor opened
         rta.addEventHandler(MouseEvent.MOUSE_RELEASED, e -> {
-            if (area != editing && e.getButton() == MouseButton.PRIMARY && rta == exactRta && canMark()) {
+            if (area != editing && e.getButton() == MouseButton.PRIMARY && rta == exactRta && (canMark() || wordsSelected() && blockLevel() >= 0)) {
                 showSelectionBar(rta, e.getScreenX(), e.getScreenY());
             }
         });
@@ -6861,7 +7813,16 @@ public final class DocumentSurfaceView {
         editItem.setDisable(structural);
         deleteItem.setDisable(structural);
         insertMenu.setDisable(structural && (editing != null || !titleAlone()));
-        formatMenu.setDisable(editing != null ? editing.structuredEditor != null : !canMark());
+        boolean marks = editing != null ? editing.structuredEditor == null : canMark();
+        int level = editing != null ? -1 : blockLevel();
+        formatMenu.setDisable(!marks && level < 0);
+        markItems.forEach(item -> item.setDisable(!marks));
+        for (int i = 0; i < blockItems.size(); i++) {
+            blockItems.get(i).setDisable(level < 0);
+            blockItems.get(i).setSelected(i == level);
+        }
+        raiseItem.setDisable(level < 1);
+        lowerItem.setDisable(level < 1);
         refreshInsertMenu();
         refreshFoldMenu(area);
         layerItems.forEach((layer, item) -> item.setSelected(layers.contains(layer)));
@@ -7128,6 +8089,9 @@ public final class DocumentSurfaceView {
         if (applying || area == editing || is == null || model == null) {
             return;
         }
+        if (area.typist != null && area.typist.session != null) {
+            area.typist.session.caretAt(is.isCollapsed() ? is.getCaret().offset() : -1);
+        }
         Optional<LineRun> first = model.runAt(is.getMin());
         Optional<LineRun> last = lastRun(model, is);
         if (first.isEmpty() || last.isEmpty()) {
@@ -7386,13 +8350,327 @@ public final class DocumentSurfaceView {
             return;
         }
         HBox bar = new HBox(3);
-        bar.getChildren().addAll(formatBar("stampedDocumentSelectionMark", this::markSelection));
+        boolean marks = canMark();
+        int level = blockLevel();
+        if (marks) {
+            bar.getChildren().addAll(formatBar("stampedDocumentSelectionMark", this::markSelection));
+        }
+        if (level >= 0) {
+            // what the block is, a paragraph or a heading of a level, and the choice of another: one control beside the marks
+            if (marks) {
+                bar.getChildren().add(new javafx.scene.control.Separator(javafx.geometry.Orientation.VERTICAL));
+            }
+            bar.getChildren().add(blockChoice(level));
+        }
+        bar.setAlignment(Pos.CENTER_LEFT);
         bar.setId("stampedDocumentSelectionBar");
         bar.setPadding(new Insets(4));
         bar.setStyle("-fx-background-color: white; -fx-background-radius: 6; -fx-border-color: #c9ced6; -fx-border-radius: 6;"
                 + " -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.18), 8, 0, 0, 2);");
         selectionBar.getContent().setAll(bar);
         selectionBar.show(rta.getScene().getWindow(), screenX - 96, screenY - 48);
+    }
+
+    // ── headings: a paragraph made one, a heading's level (IKE-Network/ike-issues#1307) ──────────
+
+    private static final boolean MAC = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("mac");
+    /** Raise level and Lower level: Control-Command-Left and -Right on a Mac, Alt-Shift-Left and -Right elsewhere, as an outline's keys are. */
+    static final javafx.scene.input.KeyCombination RAISE_LEVEL = levelKey(javafx.scene.input.KeyCode.LEFT);
+    static final javafx.scene.input.KeyCombination LOWER_LEVEL = levelKey(javafx.scene.input.KeyCode.RIGHT);
+
+    private static javafx.scene.input.KeyCombination levelKey(javafx.scene.input.KeyCode arrow) {
+        return MAC ? new javafx.scene.input.KeyCodeCombination(arrow, javafx.scene.input.KeyCombination.CONTROL_DOWN, javafx.scene.input.KeyCombination.META_DOWN)
+                : new javafx.scene.input.KeyCodeCombination(arrow, javafx.scene.input.KeyCombination.ALT_DOWN, javafx.scene.input.KeyCombination.SHIFT_DOWN);
+    }
+
+    /** The paragraph or heading a block command acts on: the one the caret or the words selected are in, else the one the selection starts in. */
+    private Optional<Area> blockCommandArea() {
+        if (editing != null || past || assembly == null) {
+            return Optional.empty();
+        }
+        Optional<Area> area = Optional.empty();
+        if (exactModel != null && exactModel.get() != null && exactAnchor != null && exactCaret != null) {
+            jfx.incubator.scene.control.richtext.TextPos min = exactAnchor.compareTo(exactCaret) <= 0 ? exactAnchor : exactCaret;
+            area = exactModel.get().runAt(min).flatMap(run -> blockAreaOf(run.nid()));
+        }
+        if (area.isEmpty()) {
+            area = editableBlockOfSelection();
+        }
+        return area.filter(a -> a.block != null && (a.block.kind() == Block.Kind.PARAGRAPH || a.block.kind() == Block.Kind.SECTION));
+    }
+
+    /** @return what the block a block command would act on is: 0 for a paragraph, a heading's level, -1 when it is neither */
+    int blockLevel() {
+        return blockCommandArea().map(a -> a.block.kind() == Block.Kind.PARAGRAPH ? 0 : Math.max(1, a.block.level())).orElse(-1);
+    }
+
+    /** The selection bar's choice of what the block is: its present kind shown, the others a press away; for a heading, its level moved too. */
+    private javafx.scene.control.MenuButton blockChoice(int level) {
+        javafx.scene.control.MenuButton choice = new javafx.scene.control.MenuButton(HeadingChanges.label(level));
+        choice.setId("stampedDocumentSelectionBlock");
+        choice.setFocusTraversable(false);
+        choice.setTooltip(new Tooltip("What this block is: a paragraph, or a heading of a level"));
+        javafx.scene.control.ToggleGroup kinds = new javafx.scene.control.ToggleGroup();
+        for (int each = 0; each <= HeadingChanges.DEEPEST; each++) {
+            int chosen = each;
+            javafx.scene.control.RadioMenuItem item = new javafx.scene.control.RadioMenuItem(HeadingChanges.label(each));
+            item.setId("stampedDocumentSelectionBlock" + (each == 0 ? "Paragraph" : "Level" + each));
+            item.setToggleGroup(kinds);
+            item.setSelected(each == level);
+            item.setOnAction(e -> makeBlock(chosen));
+            choice.getItems().add(item);
+        }
+        if (level >= 1) {
+            MenuItem raise = item("Raise level", "stampedDocumentSelectionRaiseLevel", () -> shiftHeading(-1));
+            raise.setAccelerator(RAISE_LEVEL);
+            MenuItem lower = item("Lower level", "stampedDocumentSelectionLowerLevel", () -> shiftHeading(1));
+            lower.setAccelerator(LOWER_LEVEL);
+            choice.getItems().addAll(new SeparatorMenuItem(), raise, lower);
+        }
+        return choice;
+    }
+
+    /** Whether the document is one a block command changes now, with the reason said when it is not. */
+    private boolean blockCommandsAllowed() {
+        if (editing != null) {
+            host.status("Finish the edit in progress first: Save or Cancel it.");
+            return false;
+        }
+        if (past) {
+            host.status("The document is read as of a past time, which is not edited: move the view's time to the latest to change it.");
+            return false;
+        }
+        return assembly != null;
+    }
+
+    /** Where lines that stand together in an area's file are in it, the first and the line after the last, counted from 0. */
+    private static Optional<int[]> inFile(Area area, List<StoredLine> own) {
+        List<StoredLine> file = area.member.document().lines();
+        for (int i = 0; !own.isEmpty() && i + own.size() <= file.size(); i++) {
+            if (file.get(i).nid() == own.getFirst().nid()) {
+                for (int k = 0; k < own.size(); k++) {
+                    if (file.get(i + k).nid() != own.get(k).nid()) {
+                        return Optional.empty();
+                    }
+                }
+                return Optional.of(new int[] {i, i + own.size()});
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static List<String> texts(DocumentAssembly.Member member) {
+        return member.document().lines().stream().map(StoredLine::text).toList();
+    }
+
+    /** Where a heading's own line is in its file; -1 when its area draws none. */
+    private static int headingLine(Area area) {
+        return area.lines.stream().filter(line -> line.text().startsWith("=")).findFirst()
+                .flatMap(line -> inFile(area, List.of(line))).map(at -> at[0]).orElse(-1);
+    }
+
+    /**
+     * Where the words selected stand in the source of their block: the line they begin in, counted
+     * within the block's lines, where they begin in it, the line they end in and where they end.
+     * Empty when they are not whole words of the block's own text, as a mark would need.
+     */
+    private Optional<int[]> selectionInSource(Area block) {
+        if (!wordsSelected() || exactModel == null || exactModel.get() == null || exactArea == null) {
+            return Optional.empty();
+        }
+        LineRunModel model = exactModel.get();
+        boolean forward = exactAnchor.compareTo(exactCaret) <= 0;
+        jfx.incubator.scene.control.richtext.TextPos min = forward ? exactAnchor : exactCaret;
+        jfx.incubator.scene.control.richtext.TextPos max = forward ? exactCaret : exactAnchor;
+        Optional<LineRun> firstRun = model.runAt(min);
+        Optional<LineRun> lastRun = max.offset() > 0 ? model.runAt(jfx.incubator.scene.control.richtext.TextPos.ofLeading(max.index(), max.offset() - 1))
+                : model.runs(max.index() - 1).isEmpty() ? model.runAt(max) : Optional.of(model.runs(max.index() - 1).getLast());
+        if (firstRun.isEmpty() || lastRun.isEmpty()) {
+            return Optional.empty();
+        }
+        LineRun first = firstRun.get();
+        LineRun last = lastRun.get();
+        List<StoredLine> stored = block.saved();
+        int a = -1;
+        int b = -1;
+        for (int i = 0; i < stored.size(); i++) {
+            if (stored.get(i).nid() == first.nid()) {
+                a = i;
+            }
+            if (stored.get(i).nid() == last.nid()) {
+                b = i;
+            }
+        }
+        if (a < 0 || b < a) {
+            return Optional.empty();
+        }
+        Share from = share(exactArea, model, first);
+        Share to = share(exactArea, model, last);
+        int start = from.base() + Math.max(0, min.offset() - first.start());
+        int end = to.base() + (last.paragraph() == max.index() ? Math.max(0, max.offset() - last.start()) : last.end() - last.start());
+        boolean inline = exactArea.inline;
+        if (a == b) {
+            int line = a;
+            return SourceSpan.locate(stored.get(a).text(), inline, from.text(), start, end)
+                    .filter(found -> !found.bold() && !found.italic() && !found.mono())
+                    .map(found -> new int[] {line, found.outerFrom(), line, found.outerTo()});
+        }
+        java.util.OptionalInt opens = SourceSpan.start(stored.get(a).text(), inline, from.text(), start);
+        java.util.OptionalInt closes = SourceSpan.end(stored.get(b).text(), inline, to.text(), end);
+        return opens.isPresent() && closes.isPresent() ? Optional.of(new int[] {a, opens.getAsInt(), b, closes.getAsInt()}) : Optional.empty();
+    }
+
+    /**
+     * Format › Paragraph, Section, Subsection and the deeper levels: makes the paragraph the caret
+     * is in a heading of the level, or the words selected in it, the words before and after them
+     * staying paragraphs; gives a heading another level; or makes a heading a paragraph again.
+     * What a heading contains is AsciiDoc's rule, everything after it up to the next heading of
+     * its level or a higher one, so the change is written in the file's text and read from it
+     * ({@link HeadingChanges}); it is a pending edit like any other, which Undo takes back.
+     *
+     * @param level 0 for a paragraph, else the heading's level, 1 for a section
+     */
+    void makeBlock(int level) {
+        selectionBar.hide();
+        if (typingOwed()) {
+            whenTyped(() -> makeBlock(level));                    // the change is written in the block's source as stored
+            return;
+        }
+        if (!blockCommandsAllowed()) {
+            return;
+        }
+        Optional<Area> found = blockCommandArea();
+        if (found.isEmpty()) {
+            host.status("A heading is made of a paragraph, and a paragraph of a heading: put the caret in one, or select the words of a sentence.");
+            return;
+        }
+        Area area = found.get();
+        List<String> file = texts(area.member);
+        HeadingChanges.Change change;
+        if (area.block.kind() == Block.Kind.SECTION) {
+            if (level == area.block.level()) {
+                host.status("This heading is " + HeadingChanges.named(level) + " already.");
+                return;
+            }
+            int line = headingLine(area);
+            change = level == 0 ? HeadingChanges.toParagraph(file, line) : HeadingChanges.level(file, line, level);
+        } else {
+            if (level == 0) {
+                host.status("This is a paragraph already.");
+                return;
+            }
+            Optional<int[]> at = inFile(area, area.saved());
+            if (at.isEmpty()) {
+                host.status("The paragraph's lines do not stand together in its file, so it is not made a heading here. Edit block opens the source.");
+                return;
+            }
+            boolean words = wordsSelected() && exactArea != null && blockAreaOf(area.saved().getFirst().nid()).filter(a -> a == area).isPresent()
+                    && exactModel != null && exactModel.get() != null
+                    && exactModel.get().runAt(exactAnchor.compareTo(exactCaret) <= 0 ? exactAnchor : exactCaret)
+                    .filter(run -> area.saved().stream().anyMatch(l -> l.nid() == run.nid())).isPresent();
+            Optional<int[]> selected = words ? selectionInSource(area) : Optional.empty();
+            if (words && selected.isEmpty()) {
+                host.status("Those words cannot be made a heading as they stand: the selection holds something other than words, half of a marked phrase,"
+                        + " or runs into another block. Select whole words of one paragraph.");
+                return;
+            }
+            int from = at.get()[0];
+            change = selected.map(w -> HeadingChanges.toHeading(file, from, at.get()[1], from + w[0], w[1], from + w[2], w[3], level))
+                    .orElseGet(() -> HeadingChanges.toHeading(file, from, at.get()[1], level));
+        }
+        String done = level == 0 ? "Now a paragraph: what the heading contained is in the section its words are in."
+                : area.block.kind() == Block.Kind.SECTION ? "Now " + HeadingChanges.named(level) + "."
+                : "Now " + HeadingChanges.named(level) + ": it contains what follows, up to the next heading of its level or a higher one.";
+        rewriteHeadings(area.member, change, level == 0 ? "Making the heading a paragraph …" : "Making " + HeadingChanges.named(level) + " …", done, false);
+    }
+
+    /**
+     * Raise level and Lower level: gives the heading the caret is in the level above or below,
+     * together with the headings of its subsections, so its section stays what it was.
+     *
+     * @param by 1 to lower the heading a level, -1 to raise it
+     */
+    void shiftHeading(int by) {
+        selectionBar.hide();
+        if (typingOwed()) {
+            whenTyped(() -> shiftHeading(by));
+            return;
+        }
+        if (!blockCommandsAllowed()) {
+            return;
+        }
+        Optional<Area> found = blockCommandArea().filter(a -> a.block.kind() == Block.Kind.SECTION);
+        if (found.isEmpty()) {
+            host.status("Raise level and Lower level move a heading with its subsections: put the caret in a heading. Format makes a paragraph a heading.");
+            return;
+        }
+        Area area = found.get();
+        HeadingChanges.Change change = HeadingChanges.shift(texts(area.member), headingLine(area), by);
+        boolean subsections = area.block.members().stream().map(area.member.document().blocks()::get)
+                .anyMatch(child -> child != null && child.kind() == Block.Kind.SECTION);
+        rewriteHeadings(area.member, change, by < 0 ? "Raising the heading …" : "Lowering the heading …",
+                "Now " + HeadingChanges.named(area.block.level() + by) + (subsections ? ", its subsections with it." : "."), false);
+    }
+
+    /**
+     * Insert › Section: begins a heading after the block the selection is in, after the whole of
+     * a list or a table, at the level of the section that block is in. Its words are a
+     * placeholder, selected, so that typing gives the heading's own.
+     */
+    void insertSection() {
+        if (typingOwed()) {
+            whenTyped(this::insertSection);
+            return;
+        }
+        if (!blockCommandsAllowed()) {
+            return;
+        }
+        Optional<Area> found = editableBlockOfSelection();
+        DocumentAssembly.Member member;
+        int after;
+        if (found.isPresent()) {
+            member = found.get().member;
+            after = inFile(found.get(), List.of(found.get().saved().getLast())).map(at -> at[0]).orElse(-1);
+        } else if (titleAlone()) {
+            member = assembly.host();                                // a document of its title alone takes its first section after it
+            after = member.document().lines().size() - 1;
+        } else {
+            host.status("Select a line of the block the new section comes after.");
+            return;
+        }
+        rewriteHeadings(member, HeadingChanges.begin(texts(member), after), "Beginning a section …",
+                "Type the heading's words over the selection. Lower level makes it a subsection.", true);
+    }
+
+    /**
+     * Writes a file as a change of its headings gives it, and puts the caret in the block the
+     * change was about once the file is read again: at its end, or over all its words.
+     */
+    private void rewriteHeadings(DocumentAssembly.Member member, HeadingChanges.Change change, String doing, String done, boolean over) {
+        if (change.refused()) {
+            host.status(change.refusal());
+            return;
+        }
+        int showing = assembly.members().indexOf(member);
+        clearExact();                                             // the words selected are other lines once the file is written
+        host.status(doing);
+        host.rewriteFile(member, change.lines(), refusal -> {
+            if (refusal != null) {
+                host.status(refusal);
+                return;
+            }
+            if (assembly != null && showing >= 0 && showing < assembly.members().size()) {
+                DocumentAssembly.Member now = assembly.members().get(showing);
+                List<StoredLine> file = now.document().lines();
+                long nid = change.line() < file.size() ? file.get(change.line()).nid() : 0;
+                areas.stream().filter(a -> a.member == now && a.model != null && a.area != null && a.lines.stream().anyMatch(l -> l.nid() == nid))
+                        .findFirst().ifPresent(a -> {
+                            int end = a.model.getPlainText(0).length();
+                            typeIn(a, over ? Math.min(a.typist == null ? 0 : a.typist.fixed, end) : end, end);
+                        });
+            }
+            host.status(done);
+        });
     }
 
     /** A line's drawn text, and where a text's run of the line begins in it. */
@@ -7437,6 +8715,10 @@ public final class DocumentSurfaceView {
      */
     void markSelection(InlineMarks mark) {
         selectionBar.hide();
+        if (typingOwed()) {
+            whenTyped(() -> markSelection(mark));                 // a mark is written in the block's source as stored
+            return;
+        }
         if (editing != null) {
             host.status("Finish the edit in progress first: Save or Cancel it.");
             return;
@@ -7524,6 +8806,9 @@ public final class DocumentSurfaceView {
             lines.set(b, both.get()[1]);
         }
         reselect = again;
+        if (block.typist != null) {
+            block.typist.end();
+        }
         host.saveEdit(block.block, String.join("\n", lines));
     }
 
@@ -7666,6 +8951,12 @@ public final class DocumentSurfaceView {
         MenuItem refute = item("Refute…", "stampedDocumentRefute", () -> host.annotate(AnnotationKind.REFUTATION));
         MenuItem comment = item("Comment…", "stampedDocumentComment", () -> host.annotate(AnnotationKind.COMMENT));
         MenuItem retract = item("Retract…", "stampedDocumentRetract", () -> host.annotate(AnnotationKind.RETRACTION));
+        // the pending edits, each taken back and made again in its turn: what was typed, marked, inserted or deleted
+        MenuItem undo = item("Undo", "stampedDocumentUndo", () -> whenTyped(host::undoEdit));
+        undo.setAccelerator(new javafx.scene.input.KeyCodeCombination(javafx.scene.input.KeyCode.Z, javafx.scene.input.KeyCombination.SHORTCUT_DOWN));
+        MenuItem redo = item("Redo", "stampedDocumentRedo", () -> whenTyped(host::redoEdit));
+        redo.setAccelerator(new javafx.scene.input.KeyCodeCombination(javafx.scene.input.KeyCode.Z, javafx.scene.input.KeyCombination.SHORTCUT_DOWN,
+                javafx.scene.input.KeyCombination.SHIFT_DOWN));
         // Block: the verbs on the editable block the selection starts in
         editItem.setId("stampedDocumentEditBlock");
         editItem.setOnAction(e -> editSelectedBlock());
@@ -7693,9 +8984,30 @@ public final class DocumentSurfaceView {
         formatMenu.setId("stampedDocumentFormatMenu");
         editingMenu.setId("stampedDocumentEditingMenu");
         for (InlineMarks mark : InlineMarks.values()) {
-            formatMenu.getItems().add(formatItem(mark, "stampedDocumentFormat"));
+            MenuItem item = formatItem(mark, "stampedDocumentFormat");
+            markItems.add(item);
+            formatMenu.getItems().add(item);
             editingMenu.getItems().add(formatItem(mark, "stampedDocumentEditing"));
         }
+        // what the block is: a paragraph, or a heading of a level; and a heading moved a level with its subsections
+        formatMenu.getItems().add(new SeparatorMenuItem());
+        javafx.scene.control.ToggleGroup kinds = new javafx.scene.control.ToggleGroup();
+        for (int level = 0; level <= HeadingChanges.DEEPEST; level++) {
+            int chosen = level;
+            javafx.scene.control.RadioMenuItem item = new javafx.scene.control.RadioMenuItem(HeadingChanges.label(level));
+            item.setId("stampedDocumentBlock" + (level == 0 ? "Paragraph" : "Level" + level));
+            item.setToggleGroup(kinds);
+            item.setOnAction(e -> makeBlock(chosen));
+            blockItems.add(item);
+        }
+        formatMenu.getItems().addAll(blockItems);
+        raiseItem.setId("stampedDocumentRaiseLevel");
+        raiseItem.setAccelerator(RAISE_LEVEL);
+        raiseItem.setOnAction(e -> shiftHeading(-1));
+        lowerItem.setId("stampedDocumentLowerLevel");
+        lowerItem.setAccelerator(LOWER_LEVEL);
+        lowerItem.setOnAction(e -> shiftHeading(1));
+        formatMenu.getItems().addAll(new SeparatorMenuItem(), raiseItem, lowerItem);
         MenuItem cancelEditing = new MenuItem("Cancel edit");
         cancelEditing.setId("stampedDocumentEditingCancel");
         cancelEditing.setOnAction(e -> cancelEdit(editing));
@@ -7726,7 +9038,8 @@ public final class DocumentSurfaceView {
         signItem.setOnAction(e -> host.setSignsAnnotations(signItem.isSelected()));
         bookmarkItem.setId("stampedDocumentBookmark");
         bookmarkItem.setOnAction(e -> host.bookmarkSelection());
-        menu.getItems().addAll(affirm, refute, comment, retract, bookmarkItem, new SeparatorMenuItem(), editItem, deleteItem, new SeparatorMenuItem(), insertMenu,
+        menu.getItems().addAll(affirm, refute, comment, retract, bookmarkItem, new SeparatorMenuItem(), undo, redo, new SeparatorMenuItem(), editItem, deleteItem,
+                new SeparatorMenuItem(), insertMenu,
                 formatMenu, new SeparatorMenuItem(), foldMenu, layersMenu, new SeparatorMenuItem());
         menu.getItems().addAll(viewItems.values());
         menu.getItems().addAll(new SeparatorMenuItem(), history, print, signItem);
@@ -7762,6 +9075,7 @@ public final class DocumentSurfaceView {
      */
     private void refreshInsertMenu() {
         insertMenu.getItems().clear();
+        insertMenu.getItems().add(item("Section", "stampedDocumentInsertSection", this::insertSection));
         for (DocumentInserts.Insertion insertion : DocumentInserts.standard()) {
             insertMenu.getItems().add(insertItem(insertion));
         }
@@ -7863,6 +9177,20 @@ public final class DocumentSurfaceView {
     /** Flips the block's area to an editable model, one paragraph per source line, with Save and Cancel beneath. */
     private void startEdit(Area area) {
         hidePopover();
+        if (typingOwed() && area.block != null) {
+            // the editor opens on the block's source as stored: the words just typed are saved first
+            long nid = area.block.nid();
+            whenTyped(() -> {
+                Area now = areasByBlock.get(nid);
+                if (now != null && now.editable && editing == null) {
+                    startEdit(now);
+                }
+            });
+            return;
+        }
+        if (area.typist != null) {
+            area.typist.end();
+        }
         if (area.structured != null) {
             Optional<StructuredBlockKind.Editor> editor = structuredEditor(area);
             if (editor.isPresent()) {
@@ -8122,7 +9450,7 @@ public final class DocumentSurfaceView {
             return;
         }
         RichTextArea rta = area.area;
-        rta.setEditable(false);
+        rta.setEditable(area.typist != null);
         rta.setId(null);
         rta.setStyle(area.block != null && area.block.kind() == Block.Kind.ADMONITION ? "-fx-background-color: #FFF8E1; -fx-background-radius: 4;"
                 : area.block != null && (area.block.kind() == Block.Kind.LISTING || area.block.kind() == Block.Kind.LITERAL)

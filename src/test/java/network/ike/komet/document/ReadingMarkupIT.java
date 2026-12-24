@@ -267,7 +267,8 @@ class ReadingMarkupIT {
         onFx(() -> press(editor, KeyCode.ESCAPE));
         assertNull(onFx(() -> body.lookup("#stampedDocumentBlockEditor")), "Escape closes an editor with nothing changed");
         assertNull(onFx(() -> body.lookup("#stampedDocumentEditButtons")), "and its buttons");
-        assertFalse(onFx(editor::isEditable), "the block is read again");
+        assertTrue(onFx(() -> editor.getModel() instanceof LineRunModel), "the block is read again, its source gone from the text");
+        assertTrue(onFx(editor::isEditable), "and, being a paragraph, is typed in where it stands");
         onFx(() -> press(editor, KeyCode.ESCAPE));                 // a reader's Escape on the block afterwards does nothing to it
 
         // changed, the first Escape warns, a key between takes the warning back, and a second Escape discards

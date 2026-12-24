@@ -942,7 +942,7 @@ public final class VertexMaterializer {
     }
 
     /** A block's span: the first and last line it or any block beneath it owns. */
-    private static int[] spanOf(Block block, Map<Block, int[]> spans) {
+    static int[] spanOf(Block block, Map<Block, int[]> spans) {
         int first = Integer.MAX_VALUE;
         int last = 0;
         for (int line : block.lines()) {
@@ -962,7 +962,7 @@ public final class VertexMaterializer {
     }
 
     /** The deepest block whose span covers a line, the document when none beneath it does. */
-    private static Block deepestCovering(Block block, int line, Map<Block, int[]> spans) {
+    static Block deepestCovering(Block block, int line, Map<Block, int[]> spans) {
         for (Block child : block.children()) {
             int[] s = spans.get(child);
             if (s != null && s[1] > 0 && line > s[0] && line < s[1]) {

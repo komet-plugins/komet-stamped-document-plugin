@@ -100,7 +100,9 @@ public final class DocumentEditor {
     /**
      * Replaces the lines of one block with new text. A block that contains other blocks, a section
      * or the document, is edited as its heading ({@link #headingLines}): the text replaces the
-     * heading's lines, and the blocks it contains stay as they are.
+     * heading's lines, and the blocks it contains stay as they are. A heading whose marks give its
+     * section another level is written as {@link #restructure} writes the text: the section moves
+     * with what it contains.
      *
      * @param anchor the document anchor's id
      * @param block  the nid of a block: one whose members are all lines (a paragraph, a listing), or
@@ -110,7 +112,7 @@ public final class DocumentEditor {
      * @return what the edit did
      * @throws IllegalArgumentException when the block is not one of the document's, contains child
      *                                  blocks and has no heading, the new text is empty, or a new
-     *                                  heading would change the document's blocks
+     *                                  heading would add or remove a block
      */
     public static synchronized Edit editBlock(PublicId anchor, long block, String text, EditCoordinate edit) {
         SharedDocuments.requireEditable(anchor);
@@ -496,6 +498,438 @@ public final class DocumentEditor {
         return new Edit(block, 0, 0, leaf.lines().size());
     }
 
+    // ── sections: a change of what the document's blocks are (IKE-Network/ike-issues#1307) ──
+
+    /**
+     * What {@link #restructure} did.
+     *
+     * @param changed       lines whose text, or what the text is read as, changed
+     * @param added         lines added
+     * @param removed       lines removed
+     * @param blocksEdited  blocks that stand where they stood with other text, another level, or other blocks in them
+     * @param blocksAdded   blocks that are new, a paragraph made a heading among them
+     * @param blocksRemoved blocks that are gone
+     */
+    public record Restructured(int changed, int added, int removed, int blocksEdited, int blocksAdded, int blocksRemoved) {
+
+        static final Restructured NOTHING = new Restructured(0, 0, 0, 0, 0, 0);
+
+        /** @return whether anything was written */
+        public boolean changedAnything() {
+            return changed + added + removed + blocksEdited + blocksAdded + blocksRemoved > 0;
+        }
+    }
+
+    /**
+     * Makes the document's text the lines given, whatever that does to its blocks: a paragraph made
+     * a heading, a heading given another level or made a paragraph again, a section begun. Where
+     * {@link #editBlock}, {@link #addBlock} and {@link #deleteBlock} each leave every other block
+     * where it was, this writes the blocks the text has: AsciiDoc's own rule says what a heading
+     * contains, everything after it up to the next heading of its level or a higher one, and the
+     * blocks are stored as the parser reads them.
+     *
+     * <p>It is the same kind of pending edit. A line that stays keeps its identity, with a pending
+     * version where its text changed; a block stays the block it was while it is of the same kind
+     * and begins on the same line, as a commit names blocks, and gets a pending version where its
+     * heading, its level or what it contains changed; a block the text no longer has gets a pending
+     * inactive version, and one it has anew is provisional until a commit names it. Nothing is
+     * written when the stored blocks would not give the text back line for line.
+     *
+     * @param anchor the document anchor's id
+     * @param text   the document's lines as they are to stand
+     * @param edit   the edit coordinate whose author and path the edit is written under
+     * @return what was written
+     * @throws IllegalArgumentException when the store holds no such document, the document was read in
+     *                                  as prose elements, its stored blocks disagree with its text, or
+     *                                  the text is empty
+     */
+    public static synchronized Restructured restructure(PublicId anchor, List<String> text, EditCoordinate edit) {
+        SharedDocuments.requireEditable(anchor);
+        return restructure(anchor, text, edit.getAuthorNidForChanges(), edit.getDefaultPathNid());
+    }
+
+    private static Restructured restructure(PublicId anchor, List<String> text, long authorNid, long pathNid) {
+        DocumentVocabulary.requirePresent();
+        GitDocumentMaterializer.StoredDocument document = GitDocumentMaterializer.load(anchor, true)
+                .orElseThrow(() -> new IllegalArgumentException("The store holds no document " + anchor.idString()));
+        if (!VertexReader.isVertexDocument(anchor)) {
+            throw new IllegalArgumentException("This document was read in by an older version of Komet. Open it again to change its sections");
+        }
+        if (text.isEmpty()) {
+            throw new IllegalArgumentException("A document keeps at least one line");
+        }
+        List<GitDocumentMaterializer.StoredLine> lines = document.lines();
+        List<String> file = lines.stream().map(GitDocumentMaterializer.StoredLine::text).toList();
+        if (file.equals(text)) {
+            return Restructured.NOTHING;
+        }
+        Document before = IkeDialectParser.parse(file);
+        Document after = IkeDialectParser.parse(text);
+        List<Block> oldBlocks = structural(before);
+        List<GitDocumentMaterializer.StoredBlock> stored = new DocumentOutline(document).nodes().stream().map(DocumentOutline.Node::block).toList();
+        if (oldBlocks.size() != stored.size() || !sameKinds(oldBlocks, stored)) {
+            throw new IllegalArgumentException("The stored structure disagrees with the document's text; rebuild it from git");
+        }
+        List<Block> newBlocks = structural(after);
+
+        // Each new line's old line: the lines before and after the change as they stand, those between paired in order.
+        int head = 0;
+        while (head < file.size() && head < text.size() && file.get(head).equals(text.get(head))) {
+            head++;
+        }
+        int tail = 0;
+        while (tail < file.size() - head && tail < text.size() - head && file.get(file.size() - 1 - tail).equals(text.get(text.size() - 1 - tail))) {
+            tail++;
+        }
+        int[] from = new int[text.size()];
+        java.util.Arrays.fill(from, -1);
+        for (int i = 0; i < head; i++) {
+            from[i] = i;
+        }
+        for (int k = 1; k <= tail; k++) {
+            from[text.size() - k] = file.size() - k;
+        }
+        for (int[] pair : pairLines(file.subList(head, file.size() - tail), text.subList(head, text.size() - tail))) {
+            from[head + pair[1]] = head + pair[0];
+        }
+        int removed = file.size() - (int) java.util.Arrays.stream(from).filter(o -> o >= 0).count();
+
+        // Each new block's old block: of the same kind, beginning on the same line, as a commit names blocks.
+        Map<String, Integer> oldByKey = new java.util.HashMap<>();
+        int[] oldOwner = new int[file.size()];                    // the old block whose first line each old line is, or -1
+        java.util.Arrays.fill(oldOwner, -1);
+        for (int i = 0; i < oldBlocks.size(); i++) {
+            int first = namingLine(oldBlocks.get(i));
+            if (oldBlocks.get(i).kind() != Block.Kind.DOCUMENT && first >= 1) {
+                oldByKey.putIfAbsent(oldBlocks.get(i).kind() + ":" + (first - 1), i);
+                if (oldOwner[first - 1] < 0 || oldBlocks.get(i).children().isEmpty()) {
+                    oldOwner[first - 1] = i;                     // the innermost block that begins there: the one whose words they are
+                }
+            }
+        }
+        int[] oldOf = new int[newBlocks.size()];
+        java.util.Arrays.fill(oldOf, -1);
+        boolean[] claimed = new boolean[oldBlocks.size()];
+        Map<Block, Integer> index = new java.util.IdentityHashMap<>();
+        for (int j = 0; j < newBlocks.size(); j++) {
+            Block block = newBlocks.get(j);
+            index.put(block, j);
+            int first = namingLine(block);
+            Integer old = block.kind() == Block.Kind.DOCUMENT ? Integer.valueOf(0)
+                    : first >= 1 && from[first - 1] >= 0 ? oldByKey.get(block.kind() + ":" + from[first - 1]) : null;
+            if (old != null && !claimed[old] && oldBlocks.get(old).kind() == block.kind()) {
+                oldOf[j] = old;
+                claimed[old] = true;
+            }
+        }
+
+        // What each block contains, as the materializer reads it from the text: its child blocks, its own lines, and
+        // each blank line in the deepest block that covers it. A structured open block is one block of lines.
+        Map<Block, Block> outer = new java.util.IdentityHashMap<>();
+        for (Block block : after.blocks()) {
+            if (structuredOpen(block.kind(), block.parameters())) {
+                block.flatten().stream().filter(b -> b != block).forEach(b -> outer.putIfAbsent(b, block));
+            }
+        }
+        Map<Block, int[]> spans = new java.util.HashMap<>();
+        VertexMaterializer.spanOf(after.root(), spans);
+        Map<Integer, Block> owner = new java.util.HashMap<>();
+        for (Block block : after.blocks()) {
+            for (int line : block.lines()) {
+                owner.put(line, block);
+            }
+        }
+        // a member is a line, by its index, or a block, by minus its index and one; with the line it stands at
+        Map<Block, List<long[]>> members = new java.util.IdentityHashMap<>();
+        for (Block block : newBlocks) {
+            List<long[]> own = new ArrayList<>();
+            if (!structuredOpen(block.kind(), block.parameters())) {
+                for (Block child : block.children()) {
+                    own.add(new long[] {child.firstLine(), -1 - index.get(child)});
+                }
+            }
+            members.put(block, own);
+        }
+        for (int line = 1; line <= text.size(); line++) {
+            Block parent = owner.get(line);
+            if (parent == null) {
+                parent = VertexMaterializer.deepestCovering(after.root(), line, spans);
+            }
+            members.get(outer.getOrDefault(parent, parent)).add(new long[] {line, line - 1});
+        }
+        members.values().forEach(own -> own.sort((a, b) -> Long.compare(a[0], b[0])));
+        List<Integer> order = new ArrayList<>();
+        inOrder(newBlocks.getFirst(), newBlocks, members, order);
+        for (int i = 0; i < text.size(); i++) {
+            if (order.size() != text.size() || order.get(i) != i) {
+                throw new IllegalArgumentException("The blocks this text has would not give its lines back in their order, so the change is made in the document's file");
+            }
+        }
+
+        Transaction transaction = pending(anchor).orElseGet(() -> {
+            Transaction made = Transaction.make("Edit document " + anchor.idString());
+            made.externalBasis(GIT_BASIS + document.commit());
+            return made;
+        });
+        long anchorNid = EntityService.get().nidForPublicId(anchor);
+        SemanticEntityVersion rootHead = GitDocumentMaterializer.latest(semantic(anchorNid), true);
+        StampEntity<?> stamp = transaction.getStamp(State.ACTIVE, Long.MAX_VALUE, authorNid, rootHead.moduleNid(), pathNid);
+        PublicId pattern = EntityHandle.get(semantic(anchorNid).patternNid()).expectEntity().publicId();
+
+        // The lines: a new one is provisional, one whose text or reading changed gets a pending version.
+        List<LineRoles.Role> oldRoles = LineRoles.of(before);
+        List<LineRoles.Role> newRoles = LineRoles.of(after);
+        long[] lineNids = new long[text.size()];
+        int changed = 0;
+        int added = 0;
+        for (int i = 0; i < text.size(); i++) {
+            LineRoles.Role role = newRoles.get(i);
+            if (from[i] < 0) {
+                PublicId id = PublicIds.newRandom();
+                lineNids[i] = writeNew(transaction, id, pattern, anchorNid, stamp,
+                        Lists.immutable.of(VertexMaterializer.value(id.asUuidArray()[0], role.meaning(), role.properties())));
+                added++;
+                continue;
+            }
+            long nid = lines.get(from[i]).nid();
+            lineNids[i] = nid;
+            if (file.get(from[i]).equals(text.get(i)) && sameRole(oldRoles.get(from[i]), role)) {
+                continue;
+            }
+            Map<ConceptFacade, Object> properties = new java.util.LinkedHashMap<>(role.properties());
+            if (vertexOf(GitDocumentMaterializer.latest(semantic(nid), true)) instanceof EntityVertex was
+                    && was.properties().get(KometConcept.DOCUMENT_ELEMENT_MEMBERS.nid()) instanceof dev.ikm.tinkar.common.id.LongIdList references) {
+                properties.put(KometConcept.DOCUMENT_ELEMENT_MEMBERS, references);
+            }
+            PublicId id = EntityHandle.get(nid).expectEntity().publicId();
+            writeVersion(transaction, nid, stamp, Lists.immutable.of(VertexMaterializer.value(id.asUuidArray()[0], role.meaning(), properties)));
+            changed++;
+        }
+
+        // The blocks: a new one is provisional; one that stays gets a pending version where it changed.
+        long[] blockNids = new long[newBlocks.size()];
+        PublicId[] blockIds = new PublicId[newBlocks.size()];
+        for (int j = 0; j < newBlocks.size(); j++) {
+            if (oldOf[j] >= 0) {
+                blockNids[j] = stored.get(oldOf[j]).nid();
+            } else {
+                blockIds[j] = PublicIds.newRandom();
+                blockNids[j] = EntityService.get().nidForSemantic(pattern, blockIds[j]);
+            }
+        }
+        Map<Block, int[]> oldSpans = new java.util.HashMap<>();
+        VertexMaterializer.spanOf(before.root(), oldSpans);
+        Set<Long> lineSet = lines.stream().map(GitDocumentMaterializer.StoredLine::nid).collect(java.util.stream.Collectors.toSet());
+        int blocksEdited = 0;
+        int blocksAdded = 0;
+        for (int j = 0; j < newBlocks.size(); j++) {
+            Block block = newBlocks.get(j);
+            List<Long> tree = new ArrayList<>();
+            for (long[] member : members.get(block)) {
+                tree.add(member[1] >= 0 ? lineNids[(int) member[1]] : blockNids[(int) (-1 - member[1])]);
+            }
+            int[] range = textRange(block, spans, text);
+            String words = range == null ? "" : String.join("\n", text.subList(range[0] - 1, range[1]));
+            if (oldOf[j] < 0) {
+                Map<ConceptFacade, Object> properties = new java.util.LinkedHashMap<>(VertexMaterializer.ownProperties(after, block));
+                properties.put(KometConcept.DOCUMENT_ELEMENT_MEMBERS, LongIds.list.of(tree.stream().mapToLong(Long::longValue).toArray()));
+                if (VertexMaterializer.segmentsAvailable() && range != null) {
+                    // the sentences of the block these words were in, where it is gone: a paragraph made a heading keeps its sentence
+                    int first = namingLine(block);
+                    int was = first >= 1 && from[first - 1] >= 0 ? oldOwner[from[first - 1]] : -1;
+                    List<GitDocumentMaterializer.StoredSentence> had = was >= 0 && !claimed[was]
+                            ? document.sentences().getOrDefault(stored.get(was).nid(), List.of()) : List.of();
+                    long[] content = editSentences(transaction, stamp, had, text, range[0] - 1, range[1] - range[0] + 1, pattern, anchorNid);
+                    if (content.length > 0) {
+                        properties.put(KometConcept.BLOCK_CONTENT, LongIds.list.of(content));
+                    }
+                }
+                writeNew(transaction, blockIds[j], pattern, anchorNid, stamp, Lists.immutable.of(VertexMaterializer.value(
+                        blockIds[j].asUuidArray()[0], AsciiDocModelTerms.kind(block.kind()), properties)));
+                blocksAdded++;
+                continue;
+            }
+            Block old = oldBlocks.get(oldOf[j]);
+            GitDocumentMaterializer.StoredBlock was = stored.get(oldOf[j]);
+            boolean structured = structuredOpen(block.kind(), block.parameters());
+            // a structured open block stands as its lines or as the blocks AsciiDoc reads in it: the same while its lines are
+            boolean sameMembers = structured ? linesOf(document, was, lineSet).map(tree::equals).orElse(false) : was.tree().equals(tree);
+            boolean sameOwn = VertexMaterializer.ownProperties(before, old).equals(VertexMaterializer.ownProperties(after, block));
+            int[] oldRange = textRange(old, oldSpans, file);
+            boolean sameWords = words.equals(oldRange == null ? "" : String.join("\n", file.subList(oldRange[0] - 1, oldRange[1])));
+            if (sameMembers && sameOwn && sameWords) {
+                continue;
+            }
+            EntityVertex vertex = vertexOf(GitDocumentMaterializer.latest(semantic(was.nid()), true));
+            Map<ConceptFacade, Object> properties = new java.util.LinkedHashMap<>();
+            vertex.properties().forEachKeyValue((key, value) -> properties.put(EntityProxy.Concept.make(key), value));
+            if (!sameOwn) {
+                Set<Long> own = VertexMaterializer.ownPropertyMeanings(block.kind());
+                properties.keySet().removeIf(key -> own.contains(key.nid()));
+                properties.putAll(VertexMaterializer.ownProperties(after, block));
+            }
+            if (!sameMembers) {
+                properties.put(KometConcept.DOCUMENT_ELEMENT_MEMBERS, LongIds.list.of(tree.stream().mapToLong(Long::longValue).toArray()));
+            }
+            if (!sameWords && VertexMaterializer.segmentsAvailable()) {
+                long[] content = range == null ? new long[0] : editSentences(transaction, stamp, document.sentences().getOrDefault(was.nid(), List.of()),
+                        text, range[0] - 1, range[1] - range[0] + 1, pattern, anchorNid);
+                if (content.length > 0 || properties.containsKey(KometConcept.BLOCK_CONTENT)) {
+                    properties.put(KometConcept.BLOCK_CONTENT, LongIds.list.of(content));
+                }
+            }
+            PublicId id = EntityHandle.get(was.nid()).expectEntity().publicId();
+            writeVersion(transaction, was.nid(), stamp, Lists.immutable.of(VertexMaterializer.value(id.asUuidArray()[0],
+                    EntityProxy.Concept.make(vertex.getMeaningNid()), properties)));
+            if (!sameOwn || !sameWords) {
+                blocksEdited++;                                   // not a block that only has other blocks in it now
+            }
+        }
+        // The blocks the text no longer has.
+        StampEntity<?> retiring = transaction.getStamp(State.INACTIVE, Long.MAX_VALUE, authorNid, rootHead.moduleNid(), pathNid);
+        int blocksRemoved = 0;
+        for (int i = 1; i < oldBlocks.size(); i++) {
+            if (!claimed[i]) {
+                writeVersion(transaction, stored.get(i).nid(), retiring, GitDocumentMaterializer.latest(semantic(stored.get(i).nid()), true).fieldValues());
+                blocksRemoved++;
+            }
+        }
+        return new Restructured(changed, added, removed, blocksEdited, blocksAdded, blocksRemoved);
+    }
+
+    /** The line a block is named by, 1-based: its heading's, else its first; 0 when it has none. */
+    private static int namingLine(Block block) {
+        return block.headingLine() > 0 ? block.headingLine() : block.firstLine();
+    }
+
+    /** Whether two readings of a line agree: its meaning and its properties. */
+    private static boolean sameRole(LineRoles.Role a, LineRoles.Role b) {
+        if (a.meaning().nid() != b.meaning().nid() || a.properties().size() != b.properties().size()) {
+            return false;
+        }
+        Map<Long, Object> mine = new java.util.HashMap<>();
+        a.properties().forEach((key, value) -> mine.put((long) key.nid(), value));
+        for (Map.Entry<ConceptFacade, Object> e : b.properties().entrySet()) {
+            if (!java.util.Objects.equals(mine.get((long) e.getKey().nid()), e.getValue())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The lines a block's words are, 1-based from and to: a block that holds no other, or a structured
+     * open block, is all of its lines; one that holds others is its heading, its own lines before the
+     * first block in it, from the first that is not blank to the last, as {@link #headingLines} reads
+     * the stored block. Null when it has none.
+     */
+    private static int[] textRange(Block block, Map<Block, int[]> spans, List<String> lines) {
+        if (block.children().isEmpty() || structuredOpen(block.kind(), block.parameters())) {
+            int[] span = spans.get(block);
+            return span == null || span[1] == 0 ? null : span;
+        }
+        int child = block.children().getFirst().firstLine();
+        int first = Integer.MAX_VALUE;
+        int last = 0;
+        for (int line : block.lines()) {
+            if (line < child && !lines.get(line - 1).isBlank()) {
+                first = Math.min(first, line);
+                last = Math.max(last, line);
+            }
+        }
+        return last == 0 ? null : new int[] {first, last};
+    }
+
+    /** The lines under a block, in the order its members and theirs give them. */
+    private static void inOrder(Block block, List<Block> blocks, Map<Block, List<long[]>> members, List<Integer> into) {
+        for (long[] member : members.get(block)) {
+            if (member[1] >= 0) {
+                into.add((int) member[1]);
+            } else {
+                inOrder(blocks.get((int) (-1 - member[1])), blocks, members, into);
+            }
+        }
+    }
+
+    private static final java.util.regex.Pattern HEADING_MARK = java.util.regex.Pattern.compile("^=+\\s+");
+
+    /**
+     * The lines that stay, between the lines a change left alone: each pair an old line's index and
+     * the new line's. Equal lines pair first, in order. Between two such pairs, a line pairs with
+     * the line that has its words with or without a heading's marks, so a paragraph made a heading
+     * is the same line; then the lines left pair in order, a line of words never with a blank one.
+     * What is left over is removed or added.
+     */
+    static List<int[]> pairLines(List<String> oldLines, List<String> newLines) {
+        List<int[]> pairs = new ArrayList<>();
+        List<Integer> gapOld = new ArrayList<>();
+        List<Integer> gapNew = new ArrayList<>();
+        for (Step step : diff(oldLines, newLines)) {
+            switch (step.kind) {
+                case KEEP -> {
+                    pairGap(oldLines, newLines, gapOld, gapNew, pairs);
+                    pairs.add(new int[] {step.oldIndex, step.newIndex});
+                }
+                case RETEXT -> {
+                    gapOld.add(step.oldIndex);
+                    gapNew.add(step.newIndex);
+                }
+                case REMOVE -> gapOld.add(step.oldIndex);
+                case INSERT -> gapNew.add(step.newIndex);
+            }
+        }
+        pairGap(oldLines, newLines, gapOld, gapNew, pairs);
+        return pairs;
+    }
+
+    private static void pairGap(List<String> oldLines, List<String> newLines, List<Integer> gapOld, List<Integer> gapNew, List<int[]> pairs) {
+        java.util.Collections.sort(gapOld);
+        java.util.Collections.sort(gapNew);
+        int[] pairOf = new int[gapOld.size()];
+        java.util.Arrays.fill(pairOf, -1);
+        boolean[] sameWords = new boolean[gapOld.size()];
+        int next = 0;
+        for (int i = 0; i < gapOld.size(); i++) {                // the same words, a heading's marks aside
+            String words = HEADING_MARK.matcher(oldLines.get(gapOld.get(i))).replaceFirst("").strip();
+            for (int j = next; j < gapNew.size() && !words.isEmpty(); j++) {
+                if (HEADING_MARK.matcher(newLines.get(gapNew.get(j))).replaceFirst("").strip().equals(words)) {
+                    pairOf[i] = j;
+                    sameWords[i] = true;
+                    next = j + 1;
+                    break;
+                }
+            }
+        }
+        int oldFrom = 0;                                         // then in order, between those pairs
+        int newFrom = 0;
+        for (int i = 0; i <= gapOld.size(); i++) {
+            if (i < gapOld.size() && !sameWords[i]) {
+                continue;
+            }
+            int newTo = i < gapOld.size() ? pairOf[i] : gapNew.size();
+            int j = newFrom;
+            for (int k = oldFrom; k < i; k++) {
+                boolean blank = oldLines.get(gapOld.get(k)).isBlank();
+                for (int q = j; q < newTo; q++) {
+                    if (newLines.get(gapNew.get(q)).isBlank() == blank) {
+                        pairOf[k] = q;
+                        j = q + 1;
+                        break;
+                    }
+                }
+            }
+            oldFrom = i + 1;
+            newFrom = newTo + 1;
+        }
+        for (int i = 0; i < gapOld.size(); i++) {
+            if (pairOf[i] >= 0) {
+                pairs.add(new int[] {gapOld.get(i), gapNew.get(pairOf[i])});
+            }
+        }
+        gapOld.clear();
+        gapNew.clear();
+    }
+
     /** A block holding only lines, or a structured block, with where they sit in the document: {@code start} to {@code end}, 0-based. */
     private record Leaf(GitDocumentMaterializer.StoredBlock block, List<Long> lines, int start, int end) { }
 
@@ -592,16 +1026,20 @@ public final class DocumentEditor {
         return Optional.empty();
     }
 
-    /** The edited text of a heading: the whole file parsed, and the edited block in it. */
-    private record HeadingParse(Document document, Block block) { }
+    /**
+     * The edited text of a heading: the whole file parsed, and the edited block in it.
+     *
+     * @param levelled whether a section has another level in the edited text, so blocks are in other sections
+     */
+    private record HeadingParse(Document document, Block block, boolean levelled) { }
 
     /**
      * Checks that a heading's new lines leave the document's blocks as they were, each of the same
-     * kind and level, so the edit is of the heading's words and not of what it contains.
+     * kind, so the edit is of the heading and not of what blocks there are.
      *
-     * @return the edited file parsed, with the block the heading belongs to
-     * @throws IllegalArgumentException when the new lines would add, remove or move a block, or
-     *                                  change a section's level
+     * @return the edited file parsed, with the block the heading belongs to, and whether a section
+     *         has another level
+     * @throws IllegalArgumentException when the new lines would add or remove a block
      */
     private static HeadingParse sameStructure(GitDocumentMaterializer.StoredDocument document, GitDocumentMaterializer.StoredBlock block,
                                               int start, int count, List<String> newLines) {
@@ -620,14 +1058,16 @@ public final class DocumentEditor {
             }
         }
         boolean same = index >= 0 && before.size() == stored.size() && before.size() == after.size();
+        boolean levelled = false;
         for (int i = 0; same && i < before.size(); i++) {
-            same = before.get(i).kind() == after.get(i).kind() && before.get(i).level() == after.get(i).level();
+            same = before.get(i).kind() == after.get(i).kind();
+            levelled |= before.get(i).level() != after.get(i).level();
         }
         if (!same) {
-            throw new IllegalArgumentException("The new heading would change the document's sections, such as a section's level."
-                    + " Commit a change like that in git");
+            throw new IllegalArgumentException("The new heading would add or remove a block of the document, such as a section."
+                    + " A heading's marks give it another level; Format makes a paragraph a heading, or a heading a paragraph");
         }
-        return new HeadingParse(parsed, after.get(index));
+        return new HeadingParse(parsed, after.get(index), levelled);
     }
 
     /**
@@ -761,6 +1201,17 @@ public final class DocumentEditor {
             return new Edit(block, 0, 0, 0);
         }
         HeadingParse parsed = heading ? sameStructure(document, stored, start, oldNids.size(), newLines) : null;
+        if (parsed != null && parsed.levelled() || !heading && vertices && stored.kind() == Block.Kind.SECTION) {
+            // the heading's marks give its section another level, so the blocks after it are in another section; or the
+            // section contains no block yet, and is its heading, whose words are its title: the blocks are written as
+            // the text has them
+            List<String> file = document.lines().stream().map(GitDocumentMaterializer.StoredLine::text).toList();
+            List<String> edited = new ArrayList<>(file.subList(0, start));
+            edited.addAll(newLines);
+            edited.addAll(file.subList(start + oldNids.size(), file.size()));
+            Restructured done = restructure(anchor, edited, authorNid, pathNid);
+            return new Edit(block, done.changed(), done.added(), done.removed());
+        }
 
         Transaction transaction = pending(anchor).orElseGet(() -> {
             Transaction made = Transaction.make("Edit document " + anchor.idString());
@@ -1208,6 +1659,29 @@ public final class DocumentEditor {
             BlockKnowledge.withdraw(anchor, transaction.get(), discarded);
         }
         return transaction.isPresent();
+    }
+
+    /**
+     * Cancels the document's pending edit when it changes nothing: the document's text with the
+     * edit is its text as committed, which taking every edit back with Undo leaves. An edit that
+     * changes nothing is not one to commit, and git has nothing to record for it. Nothing is kept
+     * to restore, and what an earlier Discard kept stays as it is.
+     *
+     * @param anchor the document anchor's id
+     * @return whether a pending edit that changed nothing was cancelled
+     */
+    public static synchronized boolean cancelUnchanged(PublicId anchor) {
+        Optional<Transaction> transaction = pending(anchor);
+        if (transaction.isEmpty()) {
+            return false;
+        }
+        Optional<List<String>> edited = GitDocumentExporter.export(anchor, true).map(GitDocumentExporter.Exported::lines);
+        Optional<List<String>> committed = GitDocumentExporter.export(anchor, false).map(GitDocumentExporter.Exported::lines);
+        if (edited.isEmpty() || !edited.equals(committed)) {
+            return false;
+        }
+        transaction.get().cancel();
+        return true;
     }
 
     /**

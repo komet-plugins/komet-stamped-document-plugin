@@ -445,6 +445,8 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
     private final Label pageIndicator = new Label();
     private final MenuButton layerMenu = new MenuButton("Layer");
     private final MenuButton overflow = new MenuButton("More");
+    /** Set for the one reading that follows words typed in place, which says nothing on the status line while it reads. */
+    private boolean readQuietly;
     /** Where a pending edit is settled: above the status line, and there only while one is pending or restorable. */
     private final PendingEditBar pendingBar = new PendingEditBar(new PendingEditBar.Host() {
         @Override
@@ -490,6 +492,11 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
     private boolean pendingEdit;
     private DocumentSurfaceArea documentArea;
     private DocumentSurfaceView surface;
+
+    /** @return the surface the document is read and edited on, for tests of its commands */
+    DocumentSurfaceView surfaceView() {
+        return surface;
+    }
     private Map<String, PublicId> anchors = new LinkedHashMap<>();
     /** The host document: the one the person opened. */
     private StoredDocument shown;
@@ -1679,6 +1686,206 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
     private final Button replaceEvery = findButton("Replace All", "stampedDocumentReplaceAll", "Put these words in place of every match, as edits you can commit or discard", this::replaceAll);
     /** What a replacement does once its edit is saved and the document is read again; null when none is under way. */
     private Runnable afterRead;
+    /** What is told when the reading that follows an edit fails, so that whoever waits on the reading does not wait for ever. */
+    private Runnable notRead;
+
+    // ── undo and redo of pending edits ────────────────────────────────────────
+
+    /**
+     * One file's lines changed by a pending edit: where, the lines that stood there, and the lines
+     * that stand there since. Whatever made the edit, typing, a mark, Insert, Delete block, a
+     * structured block's control, the Assistant, it is read from the document as it was read
+     * again, so every edit is taken back the same way.
+     */
+    private record FileChange(String path, PublicId file, int at, List<String> before, List<String> after) { }
+
+    /** How many edits are kept to take back. */
+    private static final int UNDO_LIMIT = 200;
+    private final java.util.ArrayDeque<List<FileChange>> undo = new java.util.ArrayDeque<>();
+    private final java.util.ArrayDeque<List<FileChange>> redo = new java.util.ArrayDeque<>();
+    /** By path: each file's lines as the document shown was last read. */
+    private Map<String, List<String>> fileTexts = Map.of();
+    /** Whether the reading on its way is of an edit taken back or made again, which is not itself an edit to take back. */
+    private boolean replaying;
+    private boolean replayBusy;
+
+    /** After a reading: what the edit just read changed is kept, to be taken back; a document opened, committed or discarded starts afresh. */
+    private void trackEdits(boolean again) {
+        if (shownAsOf != Long.MAX_VALUE) {
+            return;                                                // the document as it stood at a past time: nothing is edited there
+        }
+        Map<String, List<String>> now = new LinkedHashMap<>();
+        members.forEach((path, file) -> now.put(path, file.document().lines().stream().map(StoredLine::text).toList()));
+        boolean pending = members.values().stream().anyMatch(Loaded::pending);
+        boolean replayed = replaying;
+        replaying = false;
+        if (!replayed) {
+            if (!again || !pending) {
+                undo.clear();
+                redo.clear();
+            } else {
+                List<FileChange> changes = new ArrayList<>();
+                now.forEach((path, lines) -> {
+                    List<String> before = fileTexts.get(path);
+                    if (before != null && !before.equals(lines)) {
+                        int head = 0;
+                        while (head < before.size() && head < lines.size() && before.get(head).equals(lines.get(head))) {
+                            head++;
+                        }
+                        int tail = 0;
+                        while (tail < before.size() - head && tail < lines.size() - head
+                                && before.get(before.size() - 1 - tail).equals(lines.get(lines.size() - 1 - tail))) {
+                            tail++;
+                        }
+                        changes.add(new FileChange(path, members.get(path).document().anchor(), head,
+                                List.copyOf(before.subList(head, before.size() - tail)), List.copyOf(lines.subList(head, lines.size() - tail))));
+                    }
+                });
+                if (!changes.isEmpty()) {
+                    undo.push(changes);
+                    redo.clear();
+                    while (undo.size() > UNDO_LIMIT) {
+                        undo.removeLast();
+                    }
+                }
+            }
+        }
+        fileTexts = now;
+    }
+
+    /** Undo: takes back the last pending edit of the document shown. */
+    @Override
+    public void undoEdit() {
+        replay(true);
+    }
+
+    /** Redo: makes again the last edit that was taken back. */
+    @Override
+    public void redoEdit() {
+        replay(false);
+    }
+
+    private void replay(boolean back) {
+        if (shown == null || replayBusy) {
+            return;
+        }
+        if (shownAsOf != Long.MAX_VALUE) {
+            statusLine.setText("The document is read as of a past time, which is not edited: move the view's time to the latest.");
+            return;
+        }
+        java.util.ArrayDeque<List<FileChange>> from = back ? undo : redo;
+        java.util.ArrayDeque<List<FileChange>> to = back ? redo : undo;
+        List<FileChange> step = from.peek();
+        if (step == null) {
+            statusLine.setText(back ? "Nothing to undo: no edit has been made since the document was opened, committed or discarded."
+                    : "Nothing to redo: no edit has been taken back.");
+            return;
+        }
+        Map<String, List<String>> targets = new LinkedHashMap<>();
+        for (FileChange change : step) {
+            List<String> now = fileTexts.get(change.path());
+            List<String> stands = back ? change.after() : change.before();
+            List<String> wanted = back ? change.before() : change.after();
+            if (now == null || change.at() + stands.size() > now.size() || !now.subList(change.at(), change.at() + stands.size()).equals(stands)) {
+                from.clear();
+                statusLine.setText("The document has changed since, so that edit cannot be " + (back ? "taken back." : "made again."));
+                return;
+            }
+            List<String> target = new ArrayList<>(now.subList(0, change.at()));
+            target.addAll(wanted);
+            target.addAll(now.subList(change.at() + stands.size(), now.size()));
+            targets.put(change.path(), target);
+        }
+        from.pop();
+        replayBusy = true;
+        statusLine.setText(back ? "Taking the last edit back …" : "Making the edit again …");
+        PublicId anchor = shown.anchor();
+        EditCoordinateRecord edit = editCoordinate();
+        ViewCalculator view = view();
+        CompletableFuture.supplyAsync(() -> {
+            for (FileChange change : step) {
+                WorkingTreeEdit.Read read = WorkingTreeEdit.rewrite(change.file(), targets.get(change.path()), view, edit);
+                if (read.outcome() == WorkingTreeEdit.Outcome.UNREAD) {
+                    return read.reason();
+                }
+            }
+            for (FileChange change : step) {
+                // every edit of the file taken back: nothing of it is pending, and its file reads as committed, as after Discard
+                Optional<Path> root = SharedDocuments.keptHereOnly(change.file()) ? Optional.empty() : DocumentFiles.rootOf(change.file());
+                if (DocumentEditor.cancelUnchanged(change.file()) && root.isPresent()) {
+                    uncheck(() -> DocumentFiles.revert(change.file(), root.get()));
+                }
+            }
+            return "";
+        }).whenComplete((refusal, failure) -> Platform.runLater(() -> {
+            replayBusy = false;
+            if (shown == null || !PublicId.equals(shown.anchor(), anchor)) {
+                return;                                                // another document is shown by now
+            }
+            if (failure != null || !refusal.isEmpty()) {
+                Throwable cause = failure == null ? null : failure.getCause() != null ? failure.getCause() : failure;
+                if (cause != null) {
+                    LOG.warn("{} in {} failed", back ? "Undo" : "Redo", anchor, cause);
+                }
+                String why = cause != null ? String.valueOf(cause.getMessage()) : refusal;
+                replaying = true;                                      // whatever stands now is where edits are read from
+                open(anchor, "That edit cannot be " + (back ? "taken back" : "made again") + " here: " + why + ".", null);
+                return;
+            }
+            to.push(step);
+            replaying = true;
+            FileChange first = step.getFirst();
+            int lines = Math.max(1, (back ? first.before() : first.after()).size());
+            open(anchor, back ? "The last edit is taken back. Redo makes it again." : "The edit is made again.", () -> {
+                Loaded file = members.get(first.path());
+                if (file != null) {
+                    List<StoredLine> all = file.document().lines();
+                    List<Long> changed = new ArrayList<>();
+                    for (int i = Math.max(0, first.at() - 1); i < Math.min(all.size(), first.at() + lines + 1); i++) {
+                        changed.add(all.get(i).nid());
+                    }
+                    surface.typeInLine(changed);
+                }
+            }, step.size() == 1 ? first.path() : null);
+        }));
+    }
+
+    /**
+     * Writes one file of the document as the lines given, as the person's pending edit, and reads
+     * the document again: a paragraph begun with Enter where the text is read, two joined with
+     * Backspace, a block left without words removed.
+     */
+    @Override
+    public void rewriteFile(DocumentAssembly.Member member, List<String> lines, java.util.function.Consumer<String> done) {
+        if (shown == null) {
+            done.accept("No document is shown.");
+            return;
+        }
+        PublicId anchor = shown.anchor();
+        PublicId file = member.document().anchor();
+        EditCoordinateRecord edit = editCoordinate();
+        ViewCalculator view = view();
+        CompletableFuture.supplyAsync(() -> WorkingTreeEdit.rewrite(file, lines, view, edit)).whenComplete((read, failure) -> Platform.runLater(() -> {
+            if (failure != null) {
+                Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
+                LOG.warn("Writing a file of {} failed", anchor, cause);
+                done.accept("That could not be done: " + cause.getMessage());
+                return;
+            }
+            if (read.outcome() == WorkingTreeEdit.Outcome.UNREAD) {
+                done.accept("That cannot be done here: " + read.reason() + ". Edit block opens the source.");
+                return;
+            }
+            if (shown == null || !PublicId.equals(shown.anchor(), anchor)) {
+                done.accept(null);
+                return;
+            }
+            String changed = members.entrySet().stream().filter(each -> PublicId.equals(each.getValue().document().anchor(), file))
+                    .map(Map.Entry::getKey).findFirst().orElse(null);
+            notRead = () -> done.accept("The document could not be read again.");
+            open(anchor, null, () -> done.accept(null), changed);
+        }));
+    }
     private int replaced;
     private int leftAsIs;
     private network.ike.komet.document.surface.DocumentSurface.Viewpoint placeBeforeReplacing;
@@ -2747,7 +2954,11 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
     private void open(PublicId requested, String report, Runnable afterShow, String changed) {
         // a document read in again under the document ID its file now names: its folds and settings go with it
         PublicId anchor = DocumentIdentity.replacedBy(requested).map(now -> carryOver(requested, now)).orElse(requested);
-        statusLine.setText("Reading from the store …");
+        boolean quietly = readQuietly;
+        readQuietly = false;
+        if (!quietly) {
+            statusLine.setText("Reading from the store …");        // not for words typed in place: the line would flash at every rest
+        }
         Path known = repoRoot;
         long asOf = asOf();
         // the files an edit did not touch are as they were read, when the same document is read the same way
@@ -2785,15 +2996,23 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             if (failure == null && loaded != null && home.get() != null && java.util.Objects.equals(repoRoot, known)) {
                 useWorkingTree(home.get());
             }
+            Runnable unread = notRead;
+            notRead = null;
             if (failure != null) {
                 statusLine.setText("Could not read the document: " + failure.getMessage());
                 LOG.warn("Loading {} failed", anchor, failure);
                 notArrived(statusLine.getText());
+                if (unread != null) {
+                    unread.run();
+                }
                 return;
             }
             if (loaded == null) {
                 statusLine.setText("The store holds no manifest for that document.");
                 notArrived(statusLine.getText());
+                if (unread != null) {
+                    unread.run();
+                }
                 return;
             }
             if (keptHere.get()) {
@@ -3060,6 +3279,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
         shownPath = loaded.path();
         shownAsOf = opened.asOf();
         summaries = CommitSummaries.merge(members.values().stream().map(Loaded::summaries).toList());
+        trackEdits(again);
         surface.setPast(shownAsOf != Long.MAX_VALUE);
         if (!again) {
             readingOrdinal = -1;
@@ -6482,7 +6702,8 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
 
     /** The bar's Commit: the pending edit, with the message typed there, after any change made to the files outside Komet. */
     private void commitFromBar(String message, boolean sign) {
-        commitOutsideChangesOr(() -> commitPending(message, sign));
+        // the words typed a moment ago are part of what is committed
+        surface.whenTyped(() -> commitOutsideChangesOr(() -> commitPending(message, sign)));
     }
 
     /**
@@ -7002,10 +7223,84 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
 
     /** As {@link #saveEdit(StoredBlock, String)}, with what to say once the document is read again. */
     private void saveEdit(StoredBlock block, String text, String report) {
+        saveEdit(block, text, report, null);
+    }
+
+    /**
+     * Saves the words typed into a block where it is read: the same edit as a block's Save, made
+     * without a word on the status line, since it is made each time the person rests.
+     */
+    @Override
+    public void saveTyped(StoredBlock block, String text, java.util.function.Consumer<String> done) {
+        if (shown == null) {
+            done.accept("no document is shown.");
+            return;
+        }
+        saveEdit(block, text, null, done);
+    }
+
+    @Override
+    public boolean saveTypedAtOnce(StoredBlock block, String text) {
+        try {
+            return KometActions.expect(KometConcept.EDIT_DOCUMENT_BLOCK)
+                    .perform(EditDocumentBlock.input(block.nid(), text), view(), editCoordinate()).completed();
+        } catch (RuntimeException failure) {
+            LOG.warn("Words typed in block {} a moment before its card closed were not saved", block.nid(), failure);
+            return false;
+        }
+    }
+
+    /**
+     * Saves, in every open card, the words typed a moment ago that are not yet saved, before this
+     * returns: called as Komet quits, before the edited documents are written to their files.
+     */
+    static void saveTypedInOpenCards() {
+        onFxBeforeReturning(() -> {
+            for (WeakReference<StampedDocumentCard> ref : OPEN) {
+                StampedDocumentCard card = ref.get();
+                if (card == null || card.surface == null) {
+                    continue;
+                }
+                try {
+                    card.surface.saveTypedAtOnce();
+                } catch (RuntimeException e) {
+                    LOG.warn("Words typed in a document a moment before Komet quit may not be saved", e);
+                }
+            }
+        });
+    }
+
+    /** Runs on the application thread before this returns; gives up after two seconds, when that thread is waiting on the caller. */
+    private static void onFxBeforeReturning(Runnable work) {
+        if (Platform.isFxApplicationThread()) {
+            work.run();
+            return;
+        }
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        Platform.runLater(() -> {
+            try {
+                work.run();
+            } finally {
+                done.countDown();
+            }
+        });
+        try {
+            if (!done.await(2, java.util.concurrent.TimeUnit.SECONDS)) {
+                LOG.warn("The application thread did not answer as Komet quit: words typed a moment before may not be saved");
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** @param typed for words typed where they are read: told null once the document is read again, or why they were not saved */
+    private void saveEdit(StoredBlock block, String text, String report, java.util.function.Consumer<String> typed) {
         PublicId anchor = shown.anchor();
         EditCoordinateRecord edit = editCoordinate();
         ViewCalculator view = view();
-        statusLine.setText("Saving the edit …");
+        if (typed == null) {
+            statusLine.setText("Saving the edit …");
+        }
         CompletableFuture.supplyAsync(() -> {
                     Optional<String> previous = GitDocumentMaterializer.load(anchor, true)
                             .map(document -> String.join("\n", StructuredBlocks.source(document, block).lines()));
@@ -7021,23 +7316,41 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                 .whenComplete((saved, failure) -> Platform.runLater(() -> {
                     if (failure != null) {
                         Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
-                        statusLine.setText("Edit not saved: " + cause.getMessage());
                         LOG.warn("Editing block {} of {} failed", block.nid(), anchor, cause);
+                        if (typed != null) {
+                            typed.accept(String.valueOf(cause.getMessage()));
+                            return;
+                        }
+                        statusLine.setText("Edit not saved: " + cause.getMessage());
                         afterRead = null;                              // a replacement that waited on this edit does not go on
                         replaceBar.setDisable(false);
                         return;
                     }
                     if (!saved.result().completed()) {
+                        if (typed != null) {
+                            typed.accept(saved.result().message());
+                            return;
+                        }
                         statusLine.setText("Edit not saved: " + saved.result().message());
                         afterRead = null;
                         replaceBar.setDisable(false);
                         return;
                     }
-                    surface.cancelEdit();
+                    if (typed != null && (shown == null || !PublicId.equals(shown.anchor(), anchor))) {
+                        typed.accept(null);                            // another document is shown by now: the words are saved in theirs
+                        return;
+                    }
+                    if (typed == null) {
+                        surface.cancelEdit();
+                    }
                     // only the file the block is in was written: the document's other files are as they were read
                     String changed = members.entrySet().stream().filter(file -> file.getValue().document().blocks().containsKey(block.nid()))
                             .map(Map.Entry::getKey).findFirst().orElse(null);
-                    open(anchor, report, null, changed);
+                    if (typed != null) {
+                        notRead = () -> typed.accept("the document could not be read again.");
+                        readQuietly = true;
+                    }
+                    open(anchor, report, typed == null ? null : () -> typed.accept(null), changed);
                     saved.wrote().ifPresent(wrote -> {
                         LOG.info("Block {} of {} saved: {}", block.nid(), anchor.idString(), wrote.message());
                         statusLine.setText(wrote.message());
@@ -7144,7 +7457,7 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
 
     @Override
     public void printPdf() {
-        chooseAndPrint();
+        surface.whenTyped(this::chooseAndPrint);
     }
 
     /** Delete block…: confirms, then performs the starter set's {@code Delete document block} action on the block the selection starts in. */
@@ -7184,6 +7497,11 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
      */
     private void performStructural(String doing, dev.ikm.tinkar.terms.ConceptFacade action, dev.ikm.komet.actions.KometActionInput input,
                                    Runnable afterShow) {
+        if (surface != null && surface.typingOwed()) {
+            // the words typed a moment ago are saved first: the action reads the document as stored
+            surface.whenTyped(() -> performStructural(doing, action, input, afterShow));
+            return;
+        }
         PublicId anchor = shown.anchor();
         EditCoordinateRecord edit = editCoordinate();
         ViewCalculator view = view();
@@ -7717,6 +8035,10 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
      * lines will be lost. A discarded edit is kept, so Restore as pending brings it back.
      */
     private void discardPending() {
+        if (surface != null && surface.typingOwed()) {
+            surface.whenTyped(this::discardPending);               // the words typed a moment ago are edits too, and go with the rest
+            return;
+        }
         if (shown == null) {
             return;
         }
@@ -7847,6 +8169,10 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
      * automation, as Commit is.
      */
     public void savePending() {
+        if (surface != null && surface.typingOwed()) {
+            surface.whenTyped(this::savePending);                  // the words typed a moment ago are saved with the rest
+            return;
+        }
         if (shown == null) {
             statusLine.setText("Choose a document first.");
             return;
@@ -7908,6 +8234,9 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
 
     @Override
     public void knowledgeLayoutUnbind() {
+        if (surface != null) {
+            surface.saveTypedAtOnce();                             // words typed a moment before the card closes are saved, not lost
+        }
         super.knowledgeLayoutUnbind();
         if (documentArea != null) {
             documentArea.knowledgeLayoutUnbind();    // collapses a promoted paged preview, tears the area down

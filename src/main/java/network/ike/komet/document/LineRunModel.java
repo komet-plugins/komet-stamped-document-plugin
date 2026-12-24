@@ -21,7 +21,8 @@ import jfx.incubator.scene.control.richtext.TextPos;
 import jfx.incubator.scene.control.richtext.model.RichParagraph;
 import jfx.incubator.scene.control.richtext.model.StyleAttribute;
 import jfx.incubator.scene.control.richtext.model.StyleAttributeMap;
-import jfx.incubator.scene.control.richtext.model.StyledTextModelViewOnlyBase;
+import jfx.incubator.scene.control.richtext.model.RichTextFormatHandler;
+import jfx.incubator.scene.control.richtext.model.StyledTextModel;
 import network.ike.komet.document.GitDocumentMaterializer.StoredLine;
 import network.ike.komet.document.print.DocumentFonts;
 import network.ike.komet.document.print.InlineText;
@@ -40,12 +41,19 @@ import java.util.Optional;
  * space for prose, nothing for a ledger that shows one line per paragraph), so the block reads
  * as prose while every word keeps its line.
  *
- * <p>The model is immutable; what the Provenance layer draws over it — commit tints, the
+ * <p>A model is read, not written: what the Provenance layer draws over it — commit tints, the
  * review-queue underline, the highlight of one commit's runs — is a {@link Decoration} given
  * at build time, and a surface that changes its layer builds the model again from the same
  * {@link Spec}.
+ *
+ * <p>The one exception is a model built with a {@link Typing}: the text of a prose block that a
+ * person types in where they read it (ike-lab-documents topic {@code dev-document-edit-menu},
+ * "The words themselves"). Such a model takes the control's edits, and each is given to its
+ * {@link Typing}, which writes it in the block's source and answers with the spec the source
+ * then draws; the model shows that spec. So what is drawn while a person types is at every
+ * keystroke what their document reads as, never a second rendering of its own.
  */
-public final class LineRunModel extends StyledTextModelViewOnlyBase {
+public final class LineRunModel extends StyledTextModel {
 
     /** The character attribute that carries a segment's source line. */
     public static final StyleAttribute<LineRun> LINE = StyleAttribute.character("network.ike.komet.document.line", LineRun.class);
@@ -292,8 +300,53 @@ public final class LineRunModel extends StyledTextModelViewOnlyBase {
      * @param spec  the spec, its lines holding the drawn text and its paragraphs the inline spans
      * @param marks where its text marks footnotes, by offset in {@link Spec#plainText}
      * @param notes the footnotes it gives, in order; a repeated mark gives none
+     * @param readings how each paragraph was read, in the spec's order
      */
-    public record Inlined(Spec spec, List<InlineText.Mark> marks, List<FootNote> notes) { }
+    public record Inlined(Spec spec, List<InlineText.Mark> marks, List<FootNote> notes, List<Reading> readings) { }
+
+    /**
+     * How one paragraph's lines were read: what carries a place in the drawn text back to the
+     * line it was read from.
+     *
+     * @param source the lines as their document reads them, joined by line breaks
+     * @param starts where each line begins in the source, and the source's length last
+     * @param inline the source's inline markup, read
+     */
+    public record Reading(String source, int[] starts, InlineText inline) { }
+
+    /**
+     * What a change typed in a model's text came to.
+     *
+     * @param spec  the spec the block's source now draws, or {@code null} when the text is as it was
+     * @param caret where the caret then stands, by offset in the paragraph's drawn text
+     */
+    public record Typed(Spec spec, int caret) { }
+
+    /**
+     * What typing does to the text of a model that is typed in. Each method answers with the spec
+     * the block's source draws once the change is written in it and where the caret then stands,
+     * or {@code null} when the change cannot be written there, and then the model stays as it is.
+     */
+    public interface Typing {
+
+        /**
+         * Takes characters out of the drawn text.
+         *
+         * @param from the first character, by offset in the paragraph's drawn text
+         * @param to   the character after the last
+         * @return what it came to, or {@code null} to leave the text as it is
+         */
+        Typed removed(int from, int to);
+
+        /**
+         * Puts characters into the drawn text.
+         *
+         * @param at   the offset in the paragraph's drawn text
+         * @param text the characters
+         * @return what it came to, or {@code null} to leave the text as it is
+         */
+        Typed inserted(int at, String text);
+    }
 
     /**
      * What to build a model from: the paragraphs in order. Kept by the surface so the model can
@@ -305,7 +358,16 @@ public final class LineRunModel extends StyledTextModelViewOnlyBase {
 
         /** @return a model over these paragraphs with the given decoration */
         public LineRunModel build(Decoration decoration) {
-            return new LineRunModel(this, decoration);
+            return new LineRunModel(this, decoration, null);
+        }
+
+        /**
+         * @param decoration the decoration
+         * @param typing     what typing in the text does
+         * @return a model over these paragraphs that is typed in
+         */
+        public LineRunModel build(Decoration decoration, Typing typing) {
+            return new LineRunModel(this, decoration, typing);
         }
 
         /** @return the drawn text, paragraphs separated by {@code \n}: what a layout oracle's unit holds */
@@ -360,6 +422,7 @@ public final class LineRunModel extends StyledTextModelViewOnlyBase {
             List<Paragraph> read = new ArrayList<>();
             List<InlineText.Mark> marks = new ArrayList<>();
             List<FootNote> notes = new ArrayList<>();
+            List<Reading> readings = new ArrayList<>();
             int at = 0;
             for (Paragraph p : paragraphs) {
                 StringBuilder source = new StringBuilder();
@@ -377,6 +440,7 @@ public final class LineRunModel extends StyledTextModelViewOnlyBase {
                 // the screen keeps a concept token as written, for its chip to take its place; a page prints its name
                 InlineText inline = p.style() != null && Boolean.TRUE.equals(p.style().get(SCREEN))
                         ? InlineText.onScreen(source.toString(), numbering) : InlineText.of(source.toString(), numbering);
+                readings.add(new Reading(source.toString(), starts, inline));
                 String text = inline.text().replace('\n', ' ');
                 List<Line> lines = new ArrayList<>();
                 for (int i = 0; i < p.lines().size(); i++) {
@@ -402,7 +466,7 @@ public final class LineRunModel extends StyledTextModelViewOnlyBase {
                 }
                 at += text.length() + 1;
             }
-            return new Inlined(new Spec(read), marks, notes);
+            return new Inlined(new Spec(read), marks, notes, readings);
         }
 
         /**
@@ -644,14 +708,34 @@ public final class LineRunModel extends StyledTextModelViewOnlyBase {
         }
     }
 
-    private final Spec spec;
+    private Spec spec;
+    private final Decoration decoration;
+    /** What typing in the text does; {@code null} for a model that is only read. */
+    private final Typing typing;
     private final List<RichParagraph> paragraphs = new ArrayList<>();
     private final List<String> plain = new ArrayList<>();
     private final List<List<LineRun>> runsByParagraph = new ArrayList<>();
     private final List<LineRun> runs = new ArrayList<>();
 
-    private LineRunModel(Spec spec, Decoration decoration) {
+    private LineRunModel(Spec spec, Decoration decoration, Typing typing) {
+        registerDataFormatHandler(RichTextFormatHandler.getInstance(), true, false, 2000);
+        this.decoration = decoration;
+        this.typing = typing;
+        if (typing != null) {
+            // what is typed is taken back through the document's own steps, not the control's
+            setUndoRedoEnabled(false);
+            registerDataFormatHandler(PastedProse.INSTANCE, false, true, 0);
+        }
+        load(spec);
+    }
+
+    /** Draws a spec in place of the one the model shows. */
+    private void load(Spec spec) {
         this.spec = spec;
+        paragraphs.clear();
+        plain.clear();
+        runsByParagraph.clear();
+        runs.clear();
         for (int index = 0; index < spec.paragraphs().size(); index++) {
             Paragraph p = spec.paragraphs().get(index);
             RichParagraph.Builder builder = RichParagraph.builder();
@@ -945,5 +1029,147 @@ public final class LineRunModel extends StyledTextModelViewOnlyBase {
     @Override
     public StyleAttributeMap getStyleAttributeMap(StyleResolver resolver, TextPos pos, boolean forInsert) {
         return runAt(pos).map(run -> StyleAttributeMap.of(LINE, run)).orElse(StyleAttributeMap.EMPTY);
+    }
+
+    // ── typing ────────────────────────────────────────────────────────────────
+
+    /** @return whether the model takes the control's edits: it was built with a {@link Typing} */
+    @Override
+    public boolean isWritable() {
+        return typing != null;
+    }
+
+    /**
+     * Shows another spec in the place of the model's own, as a control's edit of the text does:
+     * for a text put back as it was, or carried over from the model the block was drawn with
+     * before. The control draws the model's paragraphs again.
+     *
+     * @param next the spec to show
+     */
+    public void show(Spec next) {
+        TextPos end = getDocumentEnd();
+        load(next);
+        fireChangeEvent(TextPos.ZERO, end, plain.isEmpty() ? 0 : plain.getFirst().length(), Math.max(0, plain.size() - 1),
+                plain.size() > 1 ? plain.getLast().length() : 0);
+    }
+
+    /**
+     * Shows another spec of the same text in the place of the model's own: the lines it is drawn
+     * from were read again, and its runs are those lines' now. The caret stays where it is. A
+     * spec of another text is shown as {@link #show} shows it.
+     *
+     * @param next the spec to show
+     */
+    public void restyle(Spec next) {
+        if (!next.plainText().equals(spec.plainText())) {
+            show(next);
+            return;
+        }
+        TextPos end = getDocumentEnd();
+        load(next);
+        if (end.compareTo(TextPos.ZERO) > 0) {
+            fireStyleChangeEvent(TextPos.ZERO, end);
+        }
+    }
+
+    @Override
+    protected void removeRange(TextPos start, TextPos end) {
+        if (typing == null) {
+            throw new UnsupportedOperationException();
+        }
+        if (start.index() != 0 || end.index() != 0 || end.offset() <= start.offset()) {
+            return;                                               // a typed text is one paragraph
+        }
+        Typed done = typing.removed(start.offset(), end.offset());
+        if (done != null && done.spec() != null) {
+            load(done.spec());
+        }
+    }
+
+    @Override
+    protected int insertTextSegment(int index, int offset, String text, StyleAttributeMap attrs) {
+        if (typing == null) {
+            throw new UnsupportedOperationException();
+        }
+        if (index != 0 || text == null || text.isEmpty()) {
+            return 0;
+        }
+        Typed done = typing.inserted(offset, text);
+        if (done == null) {
+            return 0;
+        }
+        if (done.spec() != null) {
+            load(done.spec());
+        }
+        // what the control takes as the length put in is how far its caret goes on: to where the typing says it stands,
+        // which is past a space that was stepped over and short of one the source did not keep
+        return Math.max(0, done.caret() - offset);
+    }
+
+    /** A typed text is one paragraph: a line break typed in it is the surface's to act on, and one pasted is a space. */
+    @Override
+    protected void insertLineBreak(int index, int offset) {
+        if (typing == null) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    @Override
+    protected void insertParagraph(int index, java.util.function.Supplier<javafx.scene.layout.Region> generator) {
+        if (typing == null) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    /** The styles are the source's to give: a mark is written in the source, and the text read again. */
+    @Override
+    protected void applyParagraphStyle(int index, StyleAttributeMap attributes) {
+        if (typing == null) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    @Override
+    protected void setParagraphStyle(int index, StyleAttributeMap attributes) {
+        if (typing == null) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    @Override
+    protected void applyStyle(int index, int start, int end, StyleAttributeMap attributes, boolean merge) {
+        if (typing == null) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    /**
+     * Text pasted into a typed paragraph: its words, on one line. A line break in what is pasted
+     * would begin a paragraph, which a paste into one block's text does not.
+     */
+    private static final class PastedProse extends jfx.incubator.scene.control.richtext.model.DataFormatHandler {
+
+        static final PastedProse INSTANCE = new PastedProse();
+
+        private PastedProse() {
+            super(javafx.scene.input.DataFormat.PLAIN_TEXT);
+        }
+
+        @Override
+        public jfx.incubator.scene.control.richtext.model.StyledInput createStyledInput(Object input, StyleAttributeMap attributes) {
+            String text = input == null ? "" : input.toString().strip().replaceAll("\\s*\\R\\s*", " ").replace('\t', ' ');
+            return jfx.incubator.scene.control.richtext.model.StyledInput.of(text, attributes);
+        }
+
+        @Override
+        public Object copy(StyledTextModel model, StyleResolver resolver, TextPos start, TextPos end) throws java.io.IOException {
+            return jfx.incubator.scene.control.richtext.model.PlainTextFormatHandler.getInstance().copy(model, resolver, start, end);
+        }
+
+        @Override
+        public void save(StyledTextModel model, StyleResolver resolver, TextPos start, TextPos end, java.io.OutputStream out)
+                throws java.io.IOException {
+            jfx.incubator.scene.control.richtext.model.PlainTextFormatHandler.getInstance().save(model, resolver, start, end, out);
+        }
     }
 }

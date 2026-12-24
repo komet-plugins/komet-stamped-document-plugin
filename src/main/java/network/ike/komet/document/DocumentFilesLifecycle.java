@@ -95,6 +95,13 @@ public class DocumentFilesLifecycle implements ServiceLifecycle {
     @Override
     public void beforeShutdown() {
         try {
+            // Words typed where a document is read are saved when the person rests: those of the last moment are saved here,
+            // so they are in the edit the files are written from.
+            StampedDocumentCard.saveTypedInOpenCards();
+        } catch (RuntimeException e) {
+            LOG.warn("Words typed in a document a moment before Komet quit may not be saved", e);
+        }
+        try {
             DocumentFiles.SavedAll saved = DocumentFiles.saveAll();
             if (saved.saved() > 0) {
                 LOG.info("Saved {} edited document(s) to their files as Komet quit", saved.saved());

@@ -170,7 +170,7 @@ class DocumentFilesIT {
     }
 
     @Test
-    void aSectionHeadingChangedIsReadAsAnEditAndOneGivenAnotherLevelIsNot() throws Exception {
+    void aSectionHeadingChangedIsReadAsAnEditAndSoIsOneGivenAnotherLevel() throws Exception {
         Path dir = repositoryWith("sections", "note.adoc", SECTIONS.formatted("sections"));
         PublicId anchor = GitDocumentMaterializer.materialize(dir, dir.resolve("note.adoc")).anchor();
         List<String> committed = lines(anchor, false);
@@ -192,15 +192,21 @@ class DocumentFilesIT {
         relevelled.set(relevelled.indexOf("== Second section"), "=== Second section");
         Files.write(dir.resolve("note.adoc"), relevelled);
 
-        WorkingTreeEdit.Read unread = WorkingTreeEdit.readFile(anchor, dir, "note.adoc", edit);
+        WorkingTreeEdit.Read levelled = WorkingTreeEdit.readFile(anchor, dir, "note.adoc", edit);
 
-        assertEquals(WorkingTreeEdit.Outcome.UNREAD, unread.outcome());
-        assertTrue(unread.reason().contains("another level"), unread.reason());
-        assertTrue(DocumentEditor.pending(anchor).isEmpty(), "nothing is left pending");
+        // the blocks after the heading move into another section, which no edit of one block says: the blocks are written as the file has them
+        assertEquals(WorkingTreeEdit.Outcome.READ, levelled.outcome(), levelled.reason());
+        assertEquals(List.of(1, 0, 0), List.of(levelled.edited(), levelled.added(), levelled.deleted()), "the section is edited: it has another level");
+        assertEquals(relevelled, lines(anchor, true), "the pending edit is the file, line for line");
+        GitDocumentMaterializer.StoredDocument pending = GitDocumentMaterializer.load(anchor, true).orElseThrow();
+        GitDocumentMaterializer.StoredBlock second = pending.blocks().get(section(anchor, "Second section"));
+        assertEquals(2, second.level());
+        assertTrue(pending.blocks().get(section(anchor, "First section")).members().contains(second.nid()), "the section is inside the one before it");
+        DocumentEditor.cancel(anchor);
     }
 
     @Test
-    void aHeadingEditedInKometKeepsTheBlocksItContainsAndRefusesAnotherLevel() throws Exception {
+    void aHeadingEditedInKometKeepsTheBlocksItContainsAndTakesAnotherLevel() throws Exception {
         Path dir = repositoryWith("heading", "note.adoc", SECTIONS.formatted("heading"));
         PublicId anchor = GitDocumentMaterializer.materialize(dir, dir.resolve("note.adoc")).anchor();
         List<String> committed = lines(anchor, false);
@@ -216,10 +222,13 @@ class DocumentFilesIT {
         assertEquals(expected, lines(anchor, true), "the heading has its new lines, and the section still contains its paragraph");
         assertEquals(edit.getAuthorNidForChanges(), DocumentEditor.pendingAuthor(anchor).orElseThrow());
 
-        IllegalArgumentException refused = org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
-                () -> DocumentEditor.editBlock(anchor, section(anchor, "Second section"), "=== Second section", edit));
-        assertTrue(refused.getMessage().contains("change the document's sections"), refused.getMessage());
-        assertEquals(expected, lines(anchor, true), "a refused heading leaves the edit as it was");
+        long second = section(anchor, "Second section");
+        assertTrue(DocumentEditor.editBlock(anchor, second, "=== Second section", edit).changedAnything());
+        expected.set(expected.indexOf("== Second section"), "=== Second section");
+        assertEquals(expected, lines(anchor, true), "a heading given another level in its source is written so");
+        GitDocumentMaterializer.StoredDocument pending = GitDocumentMaterializer.load(anchor, true).orElseThrow();
+        assertEquals(2, pending.blocks().get(second).level());
+        assertTrue(pending.blocks().get(section).members().contains(second), "and its section is inside the one before it, with what it contains");
         DocumentEditor.cancel(anchor);
     }
 

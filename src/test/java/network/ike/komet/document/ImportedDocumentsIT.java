@@ -284,29 +284,58 @@ class ImportedDocumentsIT {
     }
 
     @Test
-    void aNewTextThatKometCannotWriteAsAnEditLeavesTheDocumentAsItWas() {
+    void aNewTextWithAnotherSectionIsSavedAsANewVersion() {
         UUID identity = UUID.randomUUID();
         List<String> first = document("A document that gets a section", identity, "Its one paragraph.");
         PublicId anchor = imported("sectioned.adoc", first);
         int versions = DocumentEditor.versions(anchor).size();
 
+        // a section begun is no edit of one block: the blocks are written as the file's text has them
         List<String> second = document("A document that gets a section", identity, "Its one paragraph.", "", "== A new section", "",
                 "With a paragraph in it.");
         ImportedDocuments.Plan plan = ImportedDocuments.plan("sectioned.adoc", List.of(source("sectioned.adoc", second)));
         assertEquals(ImportedDocuments.State.CHANGED, plan.items().getFirst().state());
         ImportedDocuments.Imported imported = ImportedDocuments.run(plan, view, edit, false);
         ImportedDocuments.Done done = imported.each().getFirst();
+        assertEquals(ImportedDocuments.Did.VERSIONED, done.did(), done.reason());
+        assertEquals(second, texts(anchor), "with the file's text");
+        GitDocumentMaterializer.StoredBlock section = GitDocumentMaterializer.load(anchor).orElseThrow().blocks().values().stream()
+                .filter(block -> block.kind() == Block.Kind.SECTION && block.title().equals("A new section")).findFirst().orElseThrow();
+        assertFalse(section.members().isEmpty(), "and the section contains its paragraph");
+        assertTrue(DocumentEditor.pending(anchor).isEmpty(), "saved, not left as an edit to save");
+        assertTrue(DocumentEditor.versions(anchor).size() > versions, "as a new version");
+        assertTrue(imported.complete());
+    }
+
+    @Test
+    void aDocumentThatGetsAnEditHereBeforeTheImportRunsIsLeftAsItWas() {
+        UUID identity = UUID.randomUUID();
+        List<String> first = document("A document edited here as its import runs", identity, "Its one paragraph.");
+        PublicId anchor = imported("meanwhile.adoc", first);
+        List<String> second = document("A document edited here as its import runs", identity, "Its one paragraph, as released later.");
+        ImportedDocuments.Plan plan = ImportedDocuments.plan("meanwhile.adoc", List.of(source("meanwhile.adoc", second)));
+        assertEquals(ImportedDocuments.State.CHANGED, plan.items().getFirst().state());
+
+        // the question is still open when the person begins an edit on the document's card
+        long root = GitDocumentMaterializer.load(anchor, true).orElseThrow().root().nid();
+        assertTrue(new AddDocumentBlock().perform(AddDocumentBlock.input(root, Block.Kind.PARAGRAPH, "A paragraph written here."), view, edit)
+                .completed());
+        int versions = DocumentEditor.versions(anchor).size();
+
+        ImportedDocuments.Imported imported = ImportedDocuments.run(plan, view, edit, false);
+        ImportedDocuments.Done done = imported.each().getFirst();
         assertEquals(ImportedDocuments.Did.NOT, done.did());
-        assertEquals("“A document that gets a section” (sectioned.adoc) was not changed: Komet cannot write its new text as an edit of the"
-                + " document it has (a section is added or removed, or a heading has another level). The document is as it was.", done.reason());
-        assertEquals(first, texts(anchor), "as it was");
-        assertTrue(DocumentEditor.pending(anchor).isEmpty(), "with no edit left pending");
+        assertEquals("“A document edited here as its import runs” (meanwhile.adoc) was not changed: the document has an edit here that is"
+                + " neither saved nor discarded. Save or discard it on its card, and import again.", done.reason());
+        assertEquals(first, texts(anchor), "what is saved of it is as it was");
+        assertTrue(DocumentEditor.pending(anchor).isPresent(), "and the edit begun here is still the person's to save or discard");
         assertEquals(versions, DocumentEditor.versions(anchor).size());
         assertFalse(imported.complete(), "so the import is reported as a warning");
-        assertTrue(ImportedDocuments.report(imported).startsWith("Nothing was imported from sectioned.adoc. For 1 document nothing was done. “A document that gets a section” (sectioned.adoc) was not changed: "),
+        assertTrue(ImportedDocuments.report(imported).startsWith("Nothing was imported from meanwhile.adoc. For 1 document nothing was done. “A document edited here as its import runs” (meanwhile.adoc) was not changed: "),
                 ImportedDocuments.report(imported));
-        assertEquals("Nothing was imported from sectioned.adoc. Warnings and Errors has what was not done.", ImportedDocuments.brief(imported),
+        assertEquals("Nothing was imported from meanwhile.adoc. Warnings and Errors has what was not done.", ImportedDocuments.brief(imported),
                 "the short line says where the reason is");
+        DocumentEditor.cancel(anchor);
     }
 
     // ── what the blocks state ─────────────────────────────────────────────────
