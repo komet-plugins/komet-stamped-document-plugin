@@ -83,6 +83,9 @@ module komet.stamped.document {
     // The documents the Storage window lists (IKE-Network/ike-issues#1313).
     provides dev.ikm.komet.layout.storage.KlStorageProvider
             with network.ike.komet.document.DocumentStorage;
+    // IKE Documents as a kind of file that File › Import Dataset… takes in: one .adoc file, or the zip of a library.
+    provides dev.ikm.komet.layout.storage.KlFileImportProvider
+            with network.ike.komet.document.DocumentFileImport;
     // Documents saved only in this knowledge base that were moved to Komet's Trash (IKE-Network/ike-issues#1313).
     provides dev.ikm.komet.layout.trash.KlTrashProvider
             with network.ike.komet.document.DocumentTrashProvider;

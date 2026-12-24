@@ -178,6 +178,35 @@ public interface StructuredBlockKind {
         return Optional.empty();
     }
 
+    /**
+     * What an import wrote of what a block states.
+     *
+     * @param stands  whether the knowledge base now has what the block states: it was written, or it was there already
+     * @param wrote   whether this import wrote any of it; false when it was there already, and when it does not stand
+     * @param message a sentence for the person
+     */
+    record Stated(boolean stands, boolean wrote, String message) { }
+
+    /**
+     * Writes what a block of this kind states when its document is imported from a file, for the
+     * kinds whose statement a person would otherwise have to ask for block by block: a complex
+     * concept, which <em>Propose</em> writes (decision 8 of
+     * {@code plan-2026-12-23-documents-as-an-artifact}, settled by KEC on 2026-12-23). What is
+     * written is unpublished, by the edit's author, as {@link #write} leaves it. A kind that an
+     * import does not write for returns empty, and its blocks are imported as their text alone.
+     *
+     * @param source   the block's source as imported
+     * @param block    the nid of the block's element semantic
+     * @param previous the block's text before this import, empty for a block the document did not have
+     * @param view     the view its identifiers are read under
+     * @param edit     whose change it is, in which module and on which path
+     * @return what was written or why nothing was, empty when an import writes nothing for this kind
+     */
+    default Optional<Stated> writeOnImport(Source source, long block, Optional<String> previous, ViewCalculator view,
+                                           dev.ikm.tinkar.coordinate.edit.EditCoordinate edit) {
+        return Optional.empty();
+    }
+
     /** What a token of a block names. */
     enum Naming {
         /** A concept. */
