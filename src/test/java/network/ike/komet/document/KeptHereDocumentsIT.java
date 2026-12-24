@@ -97,6 +97,37 @@ class KeptHereDocumentsIT {
         PrimitiveData.stop();
     }
 
+    /**
+     * A document made from a text, as a command that brings one in from elsewhere makes it: its
+     * lines are read back as they were given, a very long line and a line with tabs among them,
+     * and another document finds it by the identity it keeps for good.
+     */
+    @Test
+    void aDocumentMadeFromATextIsReadBackAsGivenAndFoundByItsIdentity() {
+        String longLine = "<element>" + "<name>a value of the record</name>".repeat(900) + "</element>";
+        List<String> given = List.of("= Record as received: a form", ":kept-for: an export", "", "A paragraph.", "",
+                "[source,xml]", "----", longLine, "\t<indented>with a tab</indented>", "----");
+        KeptHereDocuments.Made made = KeptHereDocuments.newDocument(" Record as received:  a form ", given, edit, false);
+        PublicId anchor = made.anchor();
+        assertEquals("Record as received: a form", made.title(), "on one line");
+        assertEquals(given, KeptHereDocuments.lines(anchor).orElseThrow(), "the lines as given, none wrapped or trimmed");
+        assertEquals(given, texts(anchor));
+        assertEquals("Record as received: a form", KeptHereDocuments.titleOf(anchor));
+        assertTrue(SharedDocuments.keptHereOnly(anchor));
+
+        UUID identity = KeptHereDocuments.identity(anchor).orElseThrow();
+        assertEquals(anchor, KeptHereDocuments.find(identity).orElseThrow(), "found by the identity another document names it by");
+        assertTrue(KeptHereDocuments.find(UUID.randomUUID()).isEmpty(), "and no document by an identity nothing has");
+
+        KeptHereDocuments.Made second = KeptHereDocuments.newDocument("Record as received: a form", given, edit, false);
+        assertNotEquals(identity, KeptHereDocuments.identity(second.anchor()).orElseThrow(), "a second document has an identity of its own");
+
+        assertThrows(KeptHereDocuments.Refused.class, () -> KeptHereDocuments.newDocument(" ", given, edit, false), "a title is asked for");
+        assertThrows(KeptHereDocuments.Refused.class, () -> KeptHereDocuments.newDocument("With no lines", List.of(), edit, false));
+        assertThrows(KeptHereDocuments.Refused.class, () -> KeptHereDocuments.newDocument("In memory only", given, edit, true),
+                "a knowledge base kept only in memory keeps no document");
+    }
+
     @Test
     void aNewDocumentHasItsTitleAloneAndAnIdentityOfItsOwn() {
         long before = System.currentTimeMillis();

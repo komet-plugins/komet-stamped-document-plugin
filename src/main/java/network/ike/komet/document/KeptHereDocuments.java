@@ -106,6 +106,84 @@ public final class KeptHereDocuments {
         return new Made(written.anchor(), named, named + " is saved only in this knowledge base, not in a separate file.");
     }
 
+    // ── a document from a text ────────────────────────────────────────────────
+
+    /**
+     * Makes a new document kept only in this knowledge base from a text, as a command that brings
+     * a document in from elsewhere does. Every line is written under the person and now.
+     *
+     * @param title the document's title, the name of its module
+     * @param lines its lines, the first of them its title line
+     * @param edit  the edit coordinate of the person, who is its author
+     * @return what was made
+     * @throws Refused in a knowledge base kept only in memory, with no title, or with no line
+     */
+    public static Made newDocument(String title, List<String> lines, EditCoordinate edit) {
+        return newDocument(title, lines, edit, PrimitiveData.get().memoryOnly());
+    }
+
+    /** As {@link #newDocument(String, List, EditCoordinate)}, with whether the knowledge base is kept only in memory given. */
+    static Made newDocument(String title, List<String> lines, EditCoordinate edit, boolean memoryOnly) {
+        requireKept(memoryOnly);
+        String named = oneLine(title);
+        if (named.isEmpty()) {
+            throw new Refused("A new document needs a title.");
+        }
+        if (lines.isEmpty()) {
+            throw new Refused(named + " has no lines.");
+        }
+        UUID identity = UUID.randomUUID();
+        GitDocumentMaterializer.Result written = VertexMaterializer.writeHere(identity, named, fileName(named), List.copyOf(lines),
+                line -> null, EntityProxy.Concept.make(edit.getAuthorNidForChanges()), System.currentTimeMillis());
+        return new Made(written.anchor(), named, named + " is saved only in this knowledge base, not in a separate file.");
+    }
+
+    /**
+     * The public id that a document saved only in this knowledge base keeps for good, which another
+     * document names it by.
+     *
+     * @param anchor the document's anchor
+     * @return its identity, or empty for a document that is known by its folder and path
+     */
+    public static Optional<UUID> identity(PublicId anchor) {
+        try {
+            UUID identity = MoveToFile.identity(anchor);
+            return PublicId.equals(DocumentIdentity.rootOf(VertexMaterializer.keptHereKey(identity)), anchor) ? Optional.of(identity) : Optional.empty();
+        } catch (RuntimeException unread) {
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * The document of an identity that this knowledge base has, but one in the Trash.
+     *
+     * @param identity the identity another document names it by
+     * @return its anchor, or empty when the knowledge base has no such document to show
+     */
+    public static Optional<PublicId> find(UUID identity) {
+        return DocumentIdentity.found(identity).filter(found -> found.absent().isEmpty()).map(DocumentIdentity.Found::anchor);
+    }
+
+    /**
+     * The title of a document of this knowledge base.
+     *
+     * @param anchor the document's anchor
+     * @return its title, or the path it records when it has none
+     */
+    public static String titleOf(PublicId anchor) {
+        return title(anchor);
+    }
+
+    /**
+     * The lines of a document as last saved.
+     *
+     * @param anchor the document's anchor
+     * @return them, or empty when the knowledge base has no text of the document
+     */
+    public static Optional<List<String>> lines(PublicId anchor) {
+        return GitDocumentExporter.export(anchor, false).map(GitDocumentExporter.Exported::lines);
+    }
+
     // ── Copy into This Knowledge Base ─────────────────────────────────────────
 
     /**

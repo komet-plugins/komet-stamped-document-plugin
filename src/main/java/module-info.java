@@ -63,6 +63,8 @@ module komet.stamped.document {
 
     // The way one concept a document names is written ahead of its block, which the plugin that writes concepts provides.
     uses network.ike.komet.document.DocumentConceptWriter;
+    // The commands another plugin adds to the Documents tray and to the document card's More menu.
+    uses network.ike.komet.document.DocumentCommand;
 
     // Journal "+" menu entry.
     provides dev.ikm.komet.layout_engine.host.KlCardProvider

@@ -1588,8 +1588,20 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                 item("Show history", "stampedDocumentHistory", "The STAMPs of the selected lines, or of the whole document, in order", this::showHistory),
                 new SeparatorMenuItem(),
                 item("Go to page…", "stampedDocumentGoToPage", "Scroll the Page layout to a page by its number", this::goToPage));
+        // the commands that other plugins add for the document shown, after the ways to write it out
+        for (DocumentCommand command : DocumentCommand.provided(DocumentCommand.Place.CARD)) {
+            MenuItem commandItem = item(command.label(), command.id(), command.tooltip(), () -> command.run(commandContext()));
+            int after = 0;
+            while (after < overflow.getItems().size() && !"stampedDocumentPrintPdf".equals(overflow.getItems().get(after).getId())) {
+                after++;
+            }
+            overflow.getItems().add(Math.min(after + 1 + commandItems.size(), overflow.getItems().size()), commandItem);
+            commandItems.put(command, commandItem);
+        }
         // What sharing offers follows what the shown document is.
         overflow.setOnShowing(e -> {
+            Optional<DocumentCommand.Shown> commandShown = commandItems.isEmpty() ? Optional.empty() : commandContext().shown();
+            commandItems.forEach((command, commandItem) -> commandItem.setVisible(commandShown.isPresent() && command.offered(commandShown.get())));
             sharingItems.forEach((gesture, item) -> item.setVisible(shown != null && gesture.offered(shown.anchor())));
             lineBreaksIncludedItem.setVisible(members.size() > 1);
             lineBreaksOnSaveItem.setSelected(DocumentLineBreaks.onSave());
@@ -5155,6 +5167,64 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
 
     /** The More menu's items that act on a document's file, hidden for a document saved only in this knowledge base. */
     private final List<MenuItem> fileItems = new ArrayList<>();
+
+    /** The commands that other plugins add to the More menu, each with its item. */
+    private final Map<DocumentCommand, MenuItem> commandItems = new LinkedHashMap<>();
+
+    /** Where a command of another plugin runs on this card: on the document shown, and what it makes is shown here. */
+    private DocumentCommand.Context commandContext() {
+        return new DocumentCommand.Context() {
+            @Override
+            public javafx.scene.Node node() {
+                return fxObject();
+            }
+
+            @Override
+            public Window window() {
+                return StampedDocumentCard.this.window();
+            }
+
+            @Override
+            public dev.ikm.tinkar.coordinate.edit.EditCoordinate edit() {
+                return editCoordinate();
+            }
+
+            @Override
+            public Optional<DocumentCommand.Shown> shown() {
+                return shown == null ? Optional.empty() : Optional.of(new DocumentCommand.Shown(shown.anchor(),
+                        shown.lines().stream().map(StoredLine::text).toList(), DocumentEditor.pending(shown.anchor()).isPresent()));
+            }
+
+            @Override
+            public void status(String sentence) {
+                statusLine.setText(sentence);
+            }
+
+            @Override
+            public void made(PublicId anchor, String title, String sentence) {
+                DocumentNavigatorTray.keptChanged(fxObject(), anchor);
+                views.select(DocumentSurfaceView.View.READING);
+                open(anchor, sentence, null);
+                listShown(anchor);
+            }
+        };
+    }
+
+    /**
+     * Runs a command that another plugin provides, with the answer to what it would ask: what
+     * choosing it in a menu does after its dialog or file chooser, on this card. A command of the
+     * Documents tray runs here too, and shows what it makes on this card. For a script that drives
+     * Komet. Call on the JavaFX thread.
+     *
+     * @param id     the id of the command's menu item
+     * @param answer what the command would ask for; a file or a folder is given by its full path
+     * @return whether a plugin provides a command of that id
+     */
+    public boolean runCommand(String id, String answer) {
+        Optional<DocumentCommand> command = DocumentCommand.provided(id);
+        command.ifPresent(found -> found.run(commandContext(), answer));
+        return command.isPresent();
+    }
 
     /** Copy into This Knowledge Base, offered for a document that is not kept only here. */
     private final MenuItem copyItem = item("Copy into This Knowledge Base", "stampedDocumentCopyIntoKnowledgeBase",

@@ -33,6 +33,8 @@ import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.MenuButton;
+import javafx.scene.control.MenuItem;
 import javafx.scene.control.SplitPane;
 import javafx.scene.control.TextField;
 import javafx.scene.control.ToggleButton;
@@ -141,6 +143,21 @@ final class DocumentNavigatorTray implements KlSidebarTray {
         HBox.setHgrow(titleSpacer, Priority.ALWAYS);
         newDocument.setOnAction(e -> newDocument());
         HBox titleRow = new HBox(6, title, titleSpacer, newDocument);
+        // the commands that other plugins add, each of which starts a document its own way
+        List<DocumentCommand> commands = DocumentCommand.provided(DocumentCommand.Place.TRAY);
+        if (!commands.isEmpty()) {
+            MenuButton more = new MenuButton("More");
+            more.setId("stampedDocumentNavigatorMore");
+            Icons.iconOnly(more, "mdi2d-dots-horizontal", "Other ways to start a document");
+            more.getStyleClass().add("discard-all-button");
+            for (DocumentCommand command : commands) {
+                MenuItem item = new MenuItem(command.label());
+                item.setId(command.id());
+                item.setOnAction(e -> command.run(commandContext()));
+                more.getItems().add(item);
+            }
+            titleRow.getChildren().add(more);
+        }
         titleRow.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
         titleRow.getStyleClass().add("title-row");
         Label subtitle = new Label("IKE documents in " + DocumentLibrary.shownRoot());
@@ -364,6 +381,44 @@ final class DocumentNavigatorTray implements KlSidebarTray {
                         openKept(made.anchor(), made.title());
                     }));
         });
+    }
+
+    /** Where a command of another plugin runs in this tray: it has no document, and what it makes is listed and opened. */
+    private DocumentCommand.Context commandContext() {
+        return new DocumentCommand.Context() {
+            @Override
+            public Node node() {
+                return root;
+            }
+
+            @Override
+            public javafx.stage.Window window() {
+                return root.getScene() == null ? null : root.getScene().getWindow();
+            }
+
+            @Override
+            public dev.ikm.tinkar.coordinate.edit.EditCoordinate edit() {
+                return view == null ? dev.ikm.tinkar.coordinate.Coordinates.Edit.Default() : view.editCoordinate().toEditCoordinateRecord();
+            }
+
+            @Override
+            public Optional<DocumentCommand.Shown> shown() {
+                return Optional.empty();
+            }
+
+            @Override
+            public void status(String sentence) {
+                status.setText(sentence);
+            }
+
+            @Override
+            public void made(PublicId anchor, String title, String sentence) {
+                status.setText(sentence);
+                selectKept = anchor;
+                readKept();
+                openKept(anchor, title);
+            }
+        };
     }
 
     /** Shows the card already showing a document kept only here, or opens one in this journal. */
