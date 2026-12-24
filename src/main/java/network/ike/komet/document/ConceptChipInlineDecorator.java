@@ -41,8 +41,8 @@ import java.util.regex.Pattern;
  * The assistant's {@link InlineDecorator}: in every rendered text run it detects component
  * identifiers — an SCTID or a UUID — and follows each existence-gated one
  * with a <em>concept chip</em> styled like the AsciiDoc {@code k:} Koncept chip: the
- * component's LifeHash {@link Identicon} on the left and its store-resolved name in small-caps
- * inside a soft rounded pill, with the full identity on hover.
+ * component's LifeHash {@link dev.ikm.komet.framework.Identicon} on the left and its
+ * store-resolved name in small-caps inside a soft rounded pill, with the full identity on hover.
  *
  * <p>Detection is format-agnostic (the model routinely drops brackets and reshapes ids into
  * tables / inline code) and existence-gated against the live store, so only real components

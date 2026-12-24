@@ -16,7 +16,7 @@
 /**
  * The persisted settings model for the paged {@link network.ike.komet.document.surface.DocumentSurface}
  * print rendering, and the first consumer of the reusable per-control settings mechanism in
- * {@link dev.ikm.komet.layout.settings}.
+ * {@code dev.ikm.komet.layout.settings}.
  *
  * <p>{@link network.ike.komet.document.surface.print.settings.PrintSettings} is the whole
  * {@link dev.ikm.tinkar.common.binary.Encodable} value; every field is a concept-identity value
