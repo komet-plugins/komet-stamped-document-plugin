@@ -3821,6 +3821,31 @@ public final class DocumentSurfaceView {
         });
     }
 
+    /**
+     * The figures a kind draws a block as, with no caption among their marks: for a form of the document
+     * in which the caption is text beside the picture, as on a web page. {@link #printFigures} gives the
+     * same figures with the caption beneath the first.
+     *
+     * @param document the block's document
+     * @param block    the block
+     * @return its figures in order, none when no kind draws the block
+     */
+    public List<network.ike.komet.document.DecisionFigure> figuresAlone(StoredDocument document, StoredBlock block) {
+        Optional<StructuredBlockKind> kind = StructuredBlocks.kindOf(block);
+        if (kind.isEmpty()) {
+            return List.of();
+        }
+        StructuredBlockKind.Source source = StructuredBlocks.source(document, block);
+        List<StructuredBlockKind.Source> before = kind.get().readsAsRun() ? StructuredBlocks.runBefore(document, block) : List.of();
+        try {
+            return network.ike.komet.document.DecisionFigureText
+                    .inSerif(() -> kind.get().figures(source, before, new StructuredBlockKind.Context(host.view(), blocks, st.base())));
+        } catch (RuntimeException notDrawn) {
+            // the page prints such a block as its text, and says so in the card's status
+            return List.of();
+        }
+    }
+
     /** What a block is on the page: a structured open block prints as a listing does. */
     private static Block.Kind printKind(StoredBlock block) {
         if (block == null) {

@@ -5196,6 +5196,11 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             }
 
             @Override
+            public Optional<network.ike.komet.document.guide.GuideSources> assembled() {
+                return shown == null || assembly == null ? Optional.empty() : Optional.of(guideSources());
+            }
+
+            @Override
             public void status(String sentence) {
                 statusLine.setText(sentence);
             }
@@ -5208,6 +5213,64 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
                 listShown(anchor);
             }
         };
+    }
+
+    /**
+     * The shown document and the documents it includes, each once and whole, as a command that writes
+     * the document in another form reads them: the lines, where each include leads, and the figures of
+     * each block the Page layout draws.
+     */
+    private network.ike.komet.document.guide.GuideSources guideSources() {
+        List<network.ike.komet.document.guide.GuideSources.Member> files = new ArrayList<>();
+        Map<String, List<network.ike.komet.document.guide.GuideSources.Drawn>> drawn = new HashMap<>();
+        Map<String, StoredDocument> documents = new LinkedHashMap<>();
+        for (DocumentAssembly.Member member : assembly.members()) {
+            // a document shown twice, or shown for its tagged regions, is written once and whole
+            documents.putIfAbsent(member.path(), member.document());
+        }
+        documents.forEach((path, document) -> {
+            files.add(new network.ike.komet.document.guide.GuideSources.Member(path, document.lines().stream().map(StoredLine::text).toList()));
+            Map<Long, Integer> numbers = new HashMap<>();
+            for (int i = 0; i < document.lines().size(); i++) {
+                numbers.put(document.lines().get(i).nid(), i + 1);
+            }
+            List<network.ike.komet.document.guide.GuideSources.Drawn> blocks = new ArrayList<>();
+            for (StoredBlock block : document.blocks().values()) {
+                boolean image = block.kind() == Block.Kind.IMAGE;
+                Optional<StructuredBlockKind> kind = image ? Optional.empty() : StructuredBlocks.kindOf(block);
+                if (!image && kind.isEmpty() && block.kind() != Block.Kind.DIAGRAM) {
+                    continue;
+                }
+                List<Integer> lines = StructuredBlocks.lines(document, block).stream().map(line -> numbers.get(line.nid())).filter(java.util.Objects::nonNull).toList();
+                if (lines.isEmpty()) {
+                    continue;
+                }
+                // the number the reader has seen on the block, which the guide writes too
+                String label = surface.captions().of(block.nid()).filter(Captions.Caption::labeled).map(Captions.Caption::label).orElse("");
+                List<network.ike.komet.document.DecisionFigure> figures = kind.isPresent() ? surface.figuresAlone(document, block) : List.of();
+                List<network.ike.komet.document.DecisionFigure> printed = image ? surface.printFigures(document, block) : List.of();
+                Path picture = printed.isEmpty() ? null
+                        : surface.printing().picture(printed.getFirst()).map(network.ike.komet.document.print.DocumentModel.Picture::file).orElse(null);
+                if (!image && figures.isEmpty() && label.isEmpty()) {
+                    // a block shown as its text, with no number: the guide writes it as any other text
+                    continue;
+                }
+                blocks.add(new network.ike.komet.document.guide.GuideSources.Drawn(java.util.Collections.min(lines), java.util.Collections.max(lines),
+                        image ? network.ike.komet.document.guide.GuideExport.PICTURE : kind.map(StructuredBlockKind::name).orElse("diagram"), label, figures, picture));
+            }
+            drawn.put(path, blocks);
+        });
+        List<network.ike.komet.document.guide.GuideSources.Include> includes = new ArrayList<>();
+        for (DocumentAssembly.Include include : assembly.includes()) {
+            List<StoredLine> lines = include.in().document().lines();
+            int at = 0;
+            for (int i = 0; i < lines.size() && at == 0; i++) {
+                at = lines.get(i).nid() == include.line().nid() ? i + 1 : 0;
+            }
+            includes.add(new network.ike.komet.document.guide.GuideSources.Include(include.in().path(), at, include.target(),
+                    include.child() == null ? null : include.child().path()));
+        }
+        return new network.ike.komet.document.guide.GuideSources(files, includes, path -> drawn.getOrDefault(path, List.of()));
     }
 
     /**

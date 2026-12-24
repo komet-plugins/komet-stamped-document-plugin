@@ -46,6 +46,10 @@ module komet.stamped.document {
     // The tokenizers the Source view colours a document's lines with, as the doc build colours listings (IKE-Network/ike-issues#1442).
     requires network.ike.docs.coloring;
     requires network.ike.docs.linebreak.asciidoctor;
+    // The AsciiDoc engine the export of an HL7 guide converts a document with: the engine the line breaks are read with.
+    requires org.asciidoctor.asciidoctorj.api;
+    // The engine prints each of its messages through the JDK's logger; the export keeps them out of Komet's log and reports them itself.
+    requires java.logging;
     requires com.sparrowwallet.toucan;
     requires java.desktop;
 
@@ -55,6 +59,8 @@ module komet.stamped.document {
     exports network.ike.komet.document.surface.print;
     exports network.ike.komet.document.surface.print.settings;
     exports network.ike.komet.document.help;
+    // What a document card gives a command that writes the whole document in another form.
+    exports network.ike.komet.document.guide;
 
     // The structured block kinds a document draws, which other plugins provide, and the one a document draws itself.
     uses network.ike.komet.document.StructuredBlockKind;
@@ -65,6 +71,10 @@ module komet.stamped.document {
     uses network.ike.komet.document.DocumentConceptWriter;
     // The commands another plugin adds to the Documents tray and to the document card's More menu.
     uses network.ike.komet.document.DocumentCommand;
+    // The two commands of an HL7 guide in the card's More menu: write its folder, and run HL7's publisher on it.
+    provides network.ike.komet.document.DocumentCommand
+            with network.ike.komet.document.guide.ExportGuideCommand,
+                 network.ike.komet.document.guide.CheckGuideCommand;
 
     // Journal "+" menu entry.
     provides dev.ikm.komet.layout_engine.host.KlCardProvider

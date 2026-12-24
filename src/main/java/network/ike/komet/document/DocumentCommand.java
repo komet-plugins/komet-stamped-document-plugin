@@ -73,6 +73,17 @@ public interface DocumentCommand {
         Optional<Shown> shown();
 
         /**
+         * The document the card shows with every document it includes, each as its lines, and what
+         * each block that Komet draws is drawn as: for a command that writes the whole document
+         * in another form. Call on the JavaFX thread.
+         *
+         * @return the documents; empty in the tray, and on a card that shows none
+         */
+        default Optional<network.ike.komet.document.guide.GuideSources> assembled() {
+            return Optional.empty();
+        }
+
+        /**
          * Says a sentence to the person on the status line of the tray or the card. Call on the
          * JavaFX thread.
          *
