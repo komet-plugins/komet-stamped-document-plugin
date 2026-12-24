@@ -18,14 +18,19 @@ package network.ike.komet.document.guide;
 import network.ike.komet.document.DecisionFigure;
 import network.ike.komet.document.DecisionFigureSvg;
 import network.ike.komet.document.IncludeResolver;
+import network.ike.komet.document.KonceptTokens;
 import org.asciidoctor.Asciidoctor;
 import org.asciidoctor.Attributes;
 import org.asciidoctor.AttributesBuilder;
 import org.asciidoctor.Options;
 import org.asciidoctor.SafeMode;
+import org.asciidoctor.ast.Cell;
 import org.asciidoctor.ast.Cursor;
+import org.asciidoctor.ast.ListItem;
+import org.asciidoctor.ast.Row;
 import org.asciidoctor.ast.Section;
 import org.asciidoctor.ast.StructuralNode;
+import org.asciidoctor.ast.Table;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
@@ -90,6 +95,13 @@ public final class GuideExport {
     /** The file of the messages a guide silences, which people write and the export only starts. */
     static final String SILENCED = "input/ignoreWarnings.txt";
 
+    /**
+     * The fact that states the root of the OIDs of a guide's artifacts, by the name HL7's
+     * publisher has for the parameter. HL7 gives the root of a guide of its own; a trial has
+     * one under 2.999, the arc for examples, and the publisher then warns that it is not registered.
+     */
+    static final String OID_ROOT = "auto-oid-root";
+
     /** Kinds of section that belong on the home page when they have no topic. */
     private static final Set<String> FRONT = Set.of("preface", "abstract", "dedication", "colophon");
 
@@ -101,6 +113,47 @@ public final class GuideExport {
 
     /** The mark of an id the export gives a drawn block, so that the block is found again in the converted text. */
     private static final String DRAWN_ID = "ike-drawn-block-";
+
+    /** The name, on the line above a table, of the class of a model that the table states. */
+    static final String MODEL_CLASS = "model-class";
+
+    /** The name, on that line, that states an abstract class with the value {@code true}. */
+    static final String ABSTRACT = "abstract";
+
+    /** The name, on that line, of the class that the table's class is a kind of. */
+    static final String KIND_OF = "kind-of";
+
+    /** The name, on the line above a list, of a choice of classes: each item of the list starts with one class. */
+    static final String MODEL_CHOICE = "model-choice";
+
+    /** The mark of an id the export gives a table of a class, so that the table is found again in the converted text. */
+    private static final String CLASS_ID = "ike-model-class-";
+    /** The id the export gives a paragraph whose mark names a class, so that it is found again in the converted text. */
+    private static final String MARK_ID = "ike-class-mark-";
+
+    /** The name a line above a list gives the value set that the list states: {@code [value-set=StatementType]}. */
+    static final String VALUE_SET = "value-set";
+
+    /** The name that line gives the attribute the value set is bound to: {@code binds=ANFStatement.type}. */
+    static final String BINDS = "binds";
+
+    /** The name that line gives the strength of the binding, where it is not required. */
+    static final String STRENGTH = "strength";
+
+    /** The mark of an id the export gives the list of a value set, so that the list is found again in the converted text. */
+    private static final String VALUE_ID = "ike-value-set-";
+
+    /** The fact that names the IKE Document a folder is the guide of, by the document's path in its repository. */
+    static final String DOCUMENT = "document";
+
+    /** The four columns of a table of a class, by the words of its header row. */
+    private static final List<String> COLUMNS = List.of("Attribute", "Data Type", "Cardinality", "Description");
+
+    /** {@code [0..1]}, {@code [1..*]}: how many values an attribute takes. */
+    private static final Pattern CARDINALITY = Pattern.compile("^\\[?\\s*(\\d+)\\s*\\.\\.\\s*(\\d+|\\*)\\s*]?$");
+
+    /** The class an item of a choice starts with, after any marks of AsciiDoc. */
+    private static final Pattern FIRST_NAME = Pattern.compile("^[`*_+#\\s]*([A-Za-z][A-Za-z0-9_]*)");
 
     /** The kind of a picture from a file, as {@link GuideSources.Drawn#kind()} names it. */
     public static final String PICTURE = "picture";
@@ -117,11 +170,16 @@ public final class GuideExport {
      * @param topics       how many of them are the page of a topic
      * @param documents    how many documents were written into {@code ike-documents}
      * @param pictures     how many picture files were written
+     * @param models       how many logical models were written, one for each class of the document's model
+     * @param valueSets    how many value sets were written
+     * @param codeSystems  how many code systems were written: one when a member of a value set has no public code, and
+     *                     one when a choice of a form has no single code
+     * @param questionnaires how many Questionnaires were written, one for each questionnaire block that has an id
      * @param factsStarted whether this export started the file of facts, with names for a trial
      * @param messages     what the author should know of, each with its line of the document where it has one
      */
-    public record Written(Path folder, String title, int pages, int topics, int documents, int pictures, boolean factsStarted,
-                          List<String> messages) {
+    public record Written(Path folder, String title, int pages, int topics, int documents, int pictures, int models, int valueSets,
+                          int codeSystems, int questionnaires, boolean factsStarted, List<String> messages) {
 
         /** Makes one; the messages are copied. */
         public Written {
@@ -130,7 +188,23 @@ public final class GuideExport {
 
         /** @return what was written, in a sentence for the card's status line */
         public String sentence() {
-            return "Wrote the guide's folder " + folder + ": " + pages + (pages == 1 ? " page" : " pages") + " from " + documents
+            List<String> parts = new ArrayList<>();
+            parts.add(pages + (pages == 1 ? " page" : " pages"));
+            if (models > 0) {
+                parts.add(models + (models == 1 ? " logical model" : " logical models"));
+            }
+            if (valueSets > 0) {
+                parts.add(valueSets + (valueSets == 1 ? " value set" : " value sets"));
+            }
+            if (codeSystems > 0) {
+                parts.add(codeSystems + (codeSystems == 1 ? " code system" : " code systems"));
+            }
+            if (questionnaires > 0) {
+                parts.add(questionnaires + (questionnaires == 1 ? " questionnaire" : " questionnaires"));
+            }
+            String wrote = parts.size() == 1 ? parts.getFirst()
+                    : String.join(", ", parts.subList(0, parts.size() - 1)) + " and " + parts.getLast();
+            return "Wrote the guide's folder " + folder + ": " + wrote + " from " + documents
                     + (documents == 1 ? " document" : " documents")
                     + (pictures == 0 ? "" : ", " + pictures + (pictures == 1 ? " picture" : " pictures")) + "."
                     + (factsStarted ? " The facts of the guide were started with names for a trial, in " + GuideFacts.FILE + "." : "")
@@ -168,6 +242,66 @@ public final class GuideExport {
     /** A drawn block that the engine read, and where it stands in the document. */
     private record Marked(GuideSources.Drawn drawn, String source, boolean ownId) { }
 
+    /** One row of a table of a class as the engine read it: which row under the header, and three cells as written, each with its line. */
+    private record AttributeRow(int row, String name, int line, String type, int typeLine, String cardinality, int cardinalityLine) { }
+
+    /**
+     * A table that names a class, as the engine read it.
+     *
+     * @param id       the id the table has in the converted text
+     * @param ownId    whether the author gave it that id
+     * @param name     the class
+     * @param kindOf   the class it is a kind of, or null
+     * @param abstrakt whether the class is abstract
+     * @param source   the document, by its path under {@code ike-documents}
+     * @param line     the line the table starts at
+     * @param missing  the first of the four columns the header row does not name, or null
+     * @param rows     the rows under the header
+     */
+    private record ClassTable(String id, boolean ownId, String name, String kindOf, boolean abstrakt, String source, int line, String missing,
+                              List<AttributeRow> rows) { }
+
+    /** A list that states a choice of classes: its name, where it is, and the class and the line of each item. */
+    private record Choice(String name, String source, int line, List<Map.Entry<String, Integer>> items) { }
+
+    /**
+     * A list that states a value set, as the engine read it.
+     *
+     * @param id       the id the list has in the converted text
+     * @param ownId    whether the author gave the list that id
+     * @param name     the name of the value set
+     * @param binds    the attribute it is bound to as the line writes it, {@code ANFStatement.type}, or null
+     * @param strength the strength of the binding as the line writes it, or null
+     * @param source   the document, by its path under {@code ike-documents}
+     * @param line     the line that names the value set
+     * @param items    each item as the author wrote it, with its line
+     */
+    private record ValueList(String id, boolean ownId, String name, String binds, String strength, String source, int line,
+                             List<Map.Entry<String, Integer>> items) { }
+
+    /**
+     * A questionnaire block, as the engine read it.
+     *
+     * @param id      the block's id, or null when the author gave it none
+     * @param content the lines between its fences
+     * @param source  the document, by its path under {@code ike-documents}
+     * @param line    the line above the block that states its style and its id
+     * @param fence   the line of its first fence
+     */
+    private record FormBlock(String id, String content, String source, int line, int fence) { }
+
+    /**
+     * A paragraph that names a class of the knowledge base by a mark, as the engine read it.
+     *
+     * @param id     the id it is found by in the converted text
+     * @param ownId  whether the author gave it that id
+     * @param name   the name the line above it gives the class
+     * @param text   its text
+     * @param source the document, by its path under {@code ike-documents}
+     * @param line   the line above it that names the class
+     */
+    private record ClassMark(String id, boolean ownId, String name, String text, String source, int line) { }
+
     private final GuideSources sources;
     private final GuideFacts facts;
     /** The folder the documents are written to for the engine to read, and removed afterwards. */
@@ -184,11 +318,23 @@ public final class GuideExport {
     private final Map<String, Marked> marked = new LinkedHashMap<>();
     private final Map<String, byte[]> files = new TreeMap<>();
     private final StringBuilder pictureSources = new StringBuilder("picture\tsource\tfirst line\tlast line\tkind\n");
+    private final List<ClassTable> classTables = new ArrayList<>();
+    private final List<Choice> choices = new ArrayList<>();
+    private final List<ClassMark> classMarks = new ArrayList<>();
+    private final List<ValueList> valueLists = new ArrayList<>();
+    private final List<FormBlock> formBlocks = new ArrayList<>();
+    /** Reads a questionnaire block; null where the plugin that has the block is not part of this Komet. */
+    private final GuideFormReader forms;
     private int pictures;
+    private int models;
+    private int valueSets;
+    private int codeSystems;
+    private int questionnaires;
     private Document dom;
 
-    private GuideExport(GuideSources sources, GuideFacts facts, Path work) {
+    private GuideExport(GuideSources sources, GuideFacts facts, Path work, GuideFormReader forms) {
         this.sources = sources;
+        this.forms = forms;
         this.facts = facts;
         this.work = work;
         this.roots = new LinkedHashSet<>();
@@ -206,6 +352,11 @@ public final class GuideExport {
      * @throws GuideNotDone when nothing was written, with the reason in words for the person
      */
     public static Written export(GuideSources sources, Path folder) {
+        return export(sources, folder, GuideFormReader.provided().orElse(null));
+    }
+
+    /** Writes the guide's folder, with a questionnaire block read by the reader given; with none, no Questionnaire is written. */
+    static Written export(GuideSources sources, Path folder, GuideFormReader forms) {
         if (!folder.isAbsolute()) {
             throw new GuideNotDone("Give the full path of the guide's folder.");
         }
@@ -218,8 +369,18 @@ public final class GuideExport {
             String hostName = fileName(sources.host().path());
             boolean started = GuideFacts.start(folder, titleOf(sources.host(), hostName), hostName);
             GuideFacts facts = GuideFacts.of(folder);
+            // A folder is the guide of one document. An author who has one topic of the document
+            // chosen in the card would otherwise write the folder again from that topic alone.
+            String shown = sources.host().path();
+            String guideOf = facts.get(DOCUMENT, null);
+            if (guideOf == null) {
+                GuideFacts.state(folder, DOCUMENT, shown, "The IKE Document this folder is the guide of. Komet writes no other document into the folder.");
+                facts = GuideFacts.of(folder);
+            } else if (!guideOf.equals(shown)) {
+                throw new GuideNotDone("Nothing was written. The folder " + folder + " is the guide of " + guideOf + ", and the card shows " + shown + ".");
+            }
             work = Files.createTempDirectory("ike-guide-").toRealPath();
-            return new GuideExport(sources, facts, work).export(folder, started);
+            return new GuideExport(sources, facts, work, forms).export(folder, started);
         } catch (IOException | UncheckedIOException failed) {
             throw new GuideNotDone("The guide's folder could not be written: " + failed.getMessage());
         } finally {
@@ -368,7 +529,8 @@ public final class GuideExport {
         }
         // A block Komet draws is a listing to the engine, and the engine says it does not know its style.
         messages.removeIf(message -> message.contains("the AsciiDoc engine") && message.contains("unknown style")
-                && marked.values().stream().anyMatch(each -> message.startsWith(each.source() + ":")));
+                && (marked.values().stream().anyMatch(each -> message.startsWith(each.source() + ":"))
+                || formBlocks.stream().anyMatch(each -> message.startsWith(each.source() + ":" + each.fence() + ":"))));
 
         try {
             dom = GuideXhtml.parse(xhtml, messages::add);
@@ -381,6 +543,10 @@ public final class GuideExport {
                 byId.putIfAbsent(element.getAttribute("id"), element);
             }
         }
+        // A concept's mark is written as its label, before any text of the page is read.
+        marks(whole);
+        // The model is read while each table is still under its own heading, before the pages are cut.
+        model();
 
         // The pages.
         Page home = new Page();
@@ -472,7 +638,8 @@ public final class GuideExport {
             topics += page.sec != null && page.sec.topic ? 1 : 0;
         }
         return new Written(folder, title, all.size(), topics, (int) files.keySet().stream()
-                .filter(name -> name.startsWith(DOCUMENTS) && name.endsWith(".adoc")).count(), pictures, factsStarted, messages);
+                .filter(name -> name.startsWith(DOCUMENTS) && name.endsWith(".adoc")).count(), pictures, models, valueSets, codeSystems,
+                questionnaires, factsStarted, messages);
     }
 
     /**
@@ -525,8 +692,15 @@ public final class GuideExport {
                 into.add(sec);
                 sections(section, sec, sec.children);
             } else {
+                if (file != null) {
+                    // Komet draws such a block, and the guide has the form of it too
+                    formOf(block, file, at.getLineNumber());
+                }
                 if (file != null && mark(block, file, at.getLineNumber())) {
                     continue;
+                }
+                if (file != null) {
+                    ofTheModel(block, file, at.getLineNumber());
                 }
                 sections(block, parent, new ArrayList<>());
             }
@@ -553,6 +727,627 @@ public final class GuideExport {
             }
         }
         return false;
+    }
+
+    // ---- the model the document states ----------------------------------------------------
+
+    /**
+     * Notes a table that names a class of the document's model, and a list that states a choice
+     * of classes, as the engine read them. A table gets an id when it has none, so that it is
+     * found again in the converted text, where the words of its cells are read.
+     */
+    private void ofTheModel(StructuralNode block, Path file, int startsAt) {
+        String source = shown(file);
+        if (block instanceof Table table && named(block, MODEL_CLASS) != null) {
+            int line = statedAt(source, startsAt, MODEL_CLASS);
+            boolean own = block.getId() != null && !block.getId().isBlank();
+            String id = own ? block.getId() : CLASS_ID + (classTables.size() + 1);
+            if (!own) {
+                block.setId(id);
+            }
+            List<Row> header = table.getHeader();
+            List<String> heads = new ArrayList<>();
+            if (header != null && !header.isEmpty()) {
+                for (Cell cell : header.getFirst().getCells()) {
+                    heads.add(written(cell).toLowerCase(java.util.Locale.ROOT));
+                }
+            }
+            int[] at = new int[COLUMNS.size()];
+            String missing = null;
+            for (int i = 0; i < at.length; i++) {
+                at[i] = heads.indexOf(COLUMNS.get(i).toLowerCase(java.util.Locale.ROOT));
+                if (at[i] < 0 && missing == null) {
+                    missing = COLUMNS.get(i);
+                }
+            }
+            List<AttributeRow> rows = new ArrayList<>();
+            List<Row> body = table.getBody();
+            if (missing == null && body != null) {
+                for (int index = 0; index < body.size(); index++) {
+                    List<Cell> cells = body.get(index).getCells();
+                    if (cells.size() <= Math.max(at[0], Math.max(at[1], at[2]))) {
+                        continue;
+                    }
+                    rows.add(new AttributeRow(index, written(cells.get(at[0])), lineOf(cells.get(at[0]), line),
+                            written(cells.get(at[1])), lineOf(cells.get(at[1]), line),
+                            written(cells.get(at[2])), lineOf(cells.get(at[2]), line)));
+                }
+            }
+            classTables.add(new ClassTable(id, own, named(block, MODEL_CLASS), named(block, KIND_OF),
+                    "true".equalsIgnoreCase(named(block, ABSTRACT)), source, line, missing, rows));
+        } else if (block instanceof org.asciidoctor.ast.Block paragraph && "paragraph".equals(block.getContext()) && named(block, MODEL_CLASS) != null) {
+            boolean own = block.getId() != null && !block.getId().isBlank();
+            String id = own ? block.getId() : MARK_ID + (classMarks.size() + 1);
+            if (!own) {
+                block.setId(id);
+            }
+            classMarks.add(new ClassMark(id, own, named(block, MODEL_CLASS), paragraph.getSource() == null ? "" : paragraph.getSource(), source,
+                    statedAt(source, startsAt, MODEL_CLASS)));
+        } else if (block instanceof org.asciidoctor.ast.List list && named(block, MODEL_CHOICE) != null) {
+            int line = statedAt(source, startsAt, MODEL_CHOICE);
+            List<Map.Entry<String, Integer>> items = new ArrayList<>();
+            for (StructuralNode each : list.getItems()) {
+                if (each instanceof ListItem item && item.getSource() != null) {
+                    Matcher first = FIRST_NAME.matcher(item.getSource());
+                    Cursor at = item.getSourceLocation();
+                    if (first.find()) {
+                        items.add(Map.entry(first.group(1), at == null ? line : at.getLineNumber()));
+                    }
+                }
+            }
+            choices.add(new Choice(named(block, MODEL_CHOICE), source, line, items));
+        } else if (block instanceof org.asciidoctor.ast.List list && named(block, VALUE_SET) != null) {
+            int line = statedAt(source, startsAt, VALUE_SET);
+            boolean own = block.getId() != null && !block.getId().isBlank();
+            String id = own ? block.getId() : VALUE_ID + (valueLists.size() + 1);
+            if (!own) {
+                block.setId(id);
+            }
+            List<Map.Entry<String, Integer>> items = new ArrayList<>();
+            for (StructuralNode each : list.getItems()) {
+                if (each instanceof ListItem item) {
+                    Cursor at = item.getSourceLocation();
+                    items.add(Map.entry(item.getSource() == null ? "" : item.getSource(), at == null ? line : at.getLineNumber()));
+                }
+            }
+            valueLists.add(new ValueList(id, own, named(block, VALUE_SET), named(block, BINDS), named(block, STRENGTH), source, line, items));
+        }
+    }
+
+    /** Notes a questionnaire block, for the Questionnaire written from its form. */
+    private void formOf(StructuralNode block, Path file, int startsAt) {
+        if (forms == null || !(block instanceof org.asciidoctor.ast.Block listing)
+                || !(forms.style().equals(block.getStyle()) || forms.style().equals(String.valueOf(block.getAttribute("1"))))) {
+            return;
+        }
+        String source = shown(file);
+        String id = block.getId() != null && !block.getId().isBlank() ? block.getId() : named(block, "id");
+        formBlocks.add(new FormBlock(id, listing.getSource() == null ? "" : listing.getSource(), source,
+                lineAbove(source, startsAt, "[" + forms.style()), startsAt));
+    }
+
+    /**
+     * The line above a block that states a name, such as {@code [model-class=Measure]}.
+     *
+     * @param source   the document, by its path under {@code ike-documents}
+     * @param startsAt the line the block starts at, from 1
+     * @param name     the name to look for
+     * @return the line that states the name, or the line the block starts at when none above it does
+     */
+    private int statedAt(String source, int startsAt, String name) {
+        return lineAbove(source, startsAt, name + "=");
+    }
+
+    /**
+     * The line of attributes above a block that has a text. The engine gives the line a block
+     * starts at, and the lines of a block's title and attributes are above that one.
+     *
+     * @param source   the document, by its path under {@code ike-documents}
+     * @param startsAt the line the block starts at, from 1
+     * @param text     the text to look for
+     * @return the line that has the text, or the line the block starts at when none above it does
+     */
+    private int lineAbove(String source, int startsAt, String text) {
+        for (GuideSources.Member member : sources.members()) {
+            if (!source.equals(placed.get(member.path()))) {
+                continue;
+            }
+            List<String> lines = member.lines();
+            for (int line = Math.min(startsAt, lines.size()) - 1; line >= 1; line--) {
+                String above = lines.get(line - 1).strip();
+                if (!above.startsWith("[") && !above.startsWith(".")) {
+                    break;
+                }
+                if (above.startsWith("[") && above.contains(text)) {
+                    return line;
+                }
+            }
+        }
+        return startsAt;
+    }
+
+    /** The value a block's line of attributes gives a name, or null when it gives none. */
+    private static String named(StructuralNode block, String name) {
+        Object value = block.getAttribute(name);
+        return value == null || value.toString().isBlank() ? null : value.toString().strip();
+    }
+
+    /** A cell as the author wrote it, with no marks of AsciiDoc around it. */
+    private static String written(Cell cell) {
+        String source = cell.getSource() == null ? "" : cell.getSource();
+        return source.replaceAll("^[`*_+\\s]+|[`*_+\\s]+$", "").replaceAll("\\s+", " ");
+    }
+
+    private static int lineOf(Cell cell, int otherwise) {
+        Cursor at = cell.getSourceLocation();
+        return at == null ? otherwise : at.getLineNumber();
+    }
+
+    /**
+     * Writes the model the document states: a logical model for each class, the list of where
+     * each is from, and under each table on its page a link to its logical model's page. The
+     * words of a description are read from the converted text, as the page shows them.
+     */
+    private void model() {
+        Map<String, ClassTable> first = new LinkedHashMap<>();
+        for (ClassTable table : classTables) {
+            ClassTable before = first.get(table.name());
+            if (table.missing() != null) {
+                messages.add(table.source() + ":" + table.line() + ": the table of the class \"" + table.name() + "\" has no column named "
+                        + table.missing() + "; no logical model is written for it");
+            } else if (before != null) {
+                messages.add(table.source() + ":" + table.line() + ": the class \"" + table.name() + "\" has a table already, at "
+                        + before.source() + " line " + before.line() + "; this table is not written");
+            } else {
+                first.put(table.name(), table);
+            }
+        }
+        Map<String, ClassMark> marked = new LinkedHashMap<>();
+        GuideClasses known = ofTheKnowledgeBase(first, marked);
+        Set<String> stood = new LinkedHashSet<>(first.keySet());
+        known.classes().forEach(one -> stood.add(one.name()));
+        Map<String, List<String>> chosen = new LinkedHashMap<>();
+        for (Choice choice : choices) {
+            List<String> classes = new ArrayList<>();
+            for (Map.Entry<String, Integer> item : choice.items()) {
+                if (stood.contains(item.getKey())) {
+                    classes.add(item.getKey());
+                } else {
+                    messages.add(choice.source() + ":" + item.getValue() + ": the choice \"" + choice.name() + "\" names \"" + item.getKey()
+                            + "\", which has no table in the document; it is left out of the choice");
+                }
+            }
+            if (!classes.isEmpty()) {
+                chosen.putIfAbsent(choice.name(), classes);
+            }
+        }
+        List<GuideModel.ModelClass> classes = new ArrayList<>();
+        for (ClassTable table : first.values()) {
+            Element element = byId.get(table.id());
+            List<String> descriptions = element == null ? List.of() : descriptions(element);
+            List<GuideModel.Attribute> attributes = new ArrayList<>();
+            for (AttributeRow row : table.rows()) {
+                if (row.name().isEmpty()) {
+                    continue;
+                }
+                int min = 0;
+                String max = "*";
+                Matcher cardinality = CARDINALITY.matcher(row.cardinality());
+                if (cardinality.matches()) {
+                    min = Integer.parseInt(cardinality.group(1));
+                    max = cardinality.group(2);
+                } else {
+                    messages.add(table.source() + ":" + row.cardinalityLine() + ": the cardinality \"" + row.cardinality()
+                            + "\" is not of the form [0..1]; the attribute is written as [0..*]");
+                }
+                attributes.add(new GuideModel.Attribute(row.name(), row.type(), min, max, row.row() < descriptions.size() ? descriptions.get(row.row()) : "",
+                        table.source(), row.line(), row.typeLine()));
+            }
+            String parent = table.kindOf();
+            if (parent != null && !stood.contains(parent)) {
+                messages.add(table.source() + ":" + table.line() + ": the class \"" + table.name() + "\" is a kind of \"" + parent
+                        + "\", which has no table in the document; it is written with no parent");
+                parent = null;
+            }
+            classes.add(new GuideModel.ModelClass(table.name(), parent, table.abstrakt(), element == null ? "" : firstParagraph(element),
+                    table.source(), table.line(), attributes));
+        }
+        known.classes().stream().filter(one -> !first.containsKey(one.name())).forEach(classes::add);
+        List<GuideValues.ValueSet> sets = new ArrayList<>();
+        Map<String, GuideModel.Binding> bindings = values(classes, sets);
+        GuideForms written = questionnaires();
+        if (classes.isEmpty() && sets.isEmpty() && written.questionnaires() == 0) {
+            return;
+        }
+        GuideModel.Model stated = new GuideModel.Model(classes, chosen, bindings);
+        for (GuideModel.Attribute open : GuideModel.typesLeftOpen(stated, facts)) {
+            messages.add(open.source() + ":" + open.typeLine() + ": the data type \"" + open.type()
+                    + "\" has no table in the document and no fact of the guide; it is written as FHIR's type of that name");
+        }
+        for (GuideModel.ModelClass one : classes) {
+            files.put(GuideModel.RESOURCES + one.artifact() + ".json", bytes(GuideJson.write(GuideModel.artifact(one, stated, facts))));
+            ClassTable table = first.get(one.name());
+            Element element = table == null ? null : byId.get(table.id());
+            if (element != null) {
+                linkBelow(element, element.getNextSibling(), "Logical model: ", one.artifact(), one.name());
+                if (!table.ownId()) {
+                    element.removeAttribute("id");
+                }
+            }
+        }
+        for (ClassMark mark : marked.values()) {
+            Element element = byId.get(mark.id());
+            if (element != null) {
+                Node line = linkBelow(element, element.getNextSibling(), "Logical model: ", "StructureDefinition-" + mark.name(), mark.name());
+                List<String> with = known.with(mark.name());
+                if (!with.isEmpty()) {
+                    Node below = linkBelow(element, line.getNextSibling(), "Logical models of the classes that it names: ",
+                            "StructureDefinition-" + with.getFirst(), with.getFirst());
+                    for (String one : with.subList(1, with.size())) {
+                        Element link = GuideXhtml.element(dom, "a", one);
+                        link.setAttribute("href", "StructureDefinition-" + one + ".html");
+                        below.appendChild(dom.createTextNode(", "));
+                        below.appendChild(link);
+                    }
+                }
+            }
+        }
+        for (GuideValues.ValueSet set : sets) {
+            files.put(GuideModel.RESOURCES + set.artifact() + ".json", bytes(GuideJson.write(GuideValues.artifact(set, facts))));
+        }
+        Map<String, Object> own = GuideValues.codeSystem(sets, facts);
+        if (own != null) {
+            files.put(GuideModel.RESOURCES + "CodeSystem-" + GuideValues.codeSystemId(facts) + ".json", bytes(GuideJson.write(own)));
+            codeSystems = 1;
+        }
+        written.artifacts().forEach((name, artifact) -> files.put(GuideModel.RESOURCES + name + ".json", bytes(GuideJson.write(artifact))));
+        files.put(GuideModel.SOURCES, bytes(GuideModel.sources(stated) + GuideValues.sources(sets, facts) + written.sources()));
+        String members = GuideValues.members(sets, facts);
+        if (!members.isEmpty()) {
+            files.put(GuideValues.MEMBERS, bytes(members));
+        }
+        models = classes.size();
+        valueSets = sets.size() + written.valueSets();
+        codeSystems += written.hasCodeSystem() ? 1 : 0;
+        questionnaires = written.questionnaires();
+    }
+
+    /**
+     * Writes the classes that paragraphs name by a mark, from the knowledge base.
+     *
+     * @param tables the classes with a table, by name
+     * @param marked where each paragraph whose class is written is put, by the name of the class
+     * @return the classes
+     */
+    private GuideClasses ofTheKnowledgeBase(Map<String, ClassTable> tables, Map<String, ClassMark> marked) {
+        List<GuideClasses.Named> named = new ArrayList<>();
+        for (ClassMark mark : classMarks) {
+            String at = mark.source() + ":" + mark.line() + ": ";
+            ClassTable table = tables.get(mark.name());
+            ClassMark before = marked.get(mark.name());
+            if (table != null || before != null) {
+                messages.add(at + "the class \"" + mark.name() + "\" has a logical model already, at " + (table != null ? table.source() : before.source())
+                        + " line " + (table != null ? table.line() : before.line()) + "; this paragraph is not written");
+                continue;
+            }
+            List<KonceptTokens.Found> found = KonceptTokens.find(mark.text());
+            if (found.isEmpty()) {
+                messages.add(at + "the paragraph under [" + MODEL_CLASS + "=" + mark.name() + "] names no pattern and no class; no logical model is written for it");
+                continue;
+            }
+            KonceptTokens.Found one = found.getFirst();
+            GuideConcepts.Known known = sources.concepts().known(one.kind(), one.id()).orElse(null);
+            if (known == null) {
+                messages.add(at + "the mark under [" + MODEL_CLASS + "=" + mark.name() + "] names \""
+                        + (one.label() == null || one.label().isBlank() ? "k:" + one.kind() + "=" + one.id() : one.label().strip())
+                        + "\", which is no pattern and no class of a data model in the knowledge base; no logical model is written for it");
+                continue;
+            }
+            marked.put(mark.name(), mark);
+            named.add(new GuideClasses.Named(mark.name(), known, mark.source(), mark.line()));
+        }
+        // the id the export gave a paragraph is taken off once the paragraph is found, whether or not its class is written
+        for (ClassMark mark : classMarks) {
+            Element element = byId.get(mark.id());
+            if (element != null && !mark.ownId()) {
+                element.removeAttribute("id");
+            }
+        }
+        return new GuideClasses(named, facts, sources.concepts(), messages::add);
+    }
+
+    /**
+     * Writes the Questionnaire of each questionnaire block that has an id. Under each block on its
+     * page it writes a link to the Questionnaire's page, and one to the page of each value set of
+     * choices that the block's questions share.
+     *
+     * @return the artifacts
+     */
+    private GuideForms questionnaires() {
+        GuideForms out = new GuideForms(facts, sources.concepts(), messages::add);
+        Map<String, FormBlock> first = new LinkedHashMap<>();
+        for (FormBlock block : formBlocks) {
+            String at = block.source() + ":" + block.line() + ": ";
+            if (block.id() == null) {
+                messages.add(at + "the questionnaire block has no id; no Questionnaire is written for it");
+                continue;
+            }
+            FormBlock before = first.putIfAbsent(block.id(), block);
+            if (before != null) {
+                messages.add(at + "the questionnaire block \"" + block.id() + "\" has a Questionnaire already, at " + before.source() + " line "
+                        + before.line() + "; this block is not written");
+                continue;
+            }
+            GuideFormReader.Form form = forms.read(block.content());
+            if (!form.problems().isEmpty()) {
+                messages.add(at + "the questionnaire block \"" + block.id() + "\" was read with a problem: " + form.problems().getFirst()
+                        + "; no Questionnaire is written for it");
+                continue;
+            }
+            Element element = byId.get(block.id());
+            List<String> shared = out.add(new GuideForms.Block(block.id(), element == null ? "" : paragraphAbove(element), block.content(), form,
+                    block.source(), block.line(), block.fence()));
+            if (element != null) {
+                String id = GuideForms.id(block.id());
+                Node below = linkBelow(element, element.getNextSibling(), "Questionnaire: ", "Questionnaire-" + id, id);
+                for (String list : shared) {
+                    below = linkBelow(element, below.getNextSibling(), "Value set: ", "ValueSet-" + list, list);
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Writes a line with a link to the page of an artifact beside an element of the page.
+     *
+     * @param element  the element whose parent the line is put in
+     * @param before   the node the line is put before, or null for the end
+     * @param words    the words before the link
+     * @param artifact the artifact, by the name of its file with no ending
+     * @param name     the words of the link
+     * @return the line
+     */
+    private Node linkBelow(Element element, Node before, String words, String artifact, String name) {
+        Element link = GuideXhtml.element(dom, "a", name);
+        link.setAttribute("href", artifact + ".html");
+        Element line = GuideXhtml.element(dom, "p");
+        line.appendChild(dom.createTextNode(words));
+        line.appendChild(link);
+        return element.getParentNode().insertBefore(line, before);
+    }
+
+    /** The paragraph right above a block, as plain text; empty when something else is above it. */
+    private static String paragraphAbove(Element element) {
+        Node above = element.getPreviousSibling();
+        while (above != null && !(above instanceof Element)) {
+            above = above.getPreviousSibling();
+        }
+        return above instanceof Element paragraph && GuideXhtml.hasClass(paragraph, "paragraph") ? said(paragraph) : "";
+    }
+
+    /**
+     * Reads the value sets the document states: the concept each item names, as the knowledge
+     * base has it, and the attribute each value set is bound to. Under each list on its page it
+     * writes a link to the value set's page.
+     *
+     * @param classes the classes of the document's model
+     * @param sets    where each value set that is written is added, in the document's order
+     * @return the value set of each attribute that has one, by the attribute's path
+     */
+    private Map<String, GuideModel.Binding> values(List<GuideModel.ModelClass> classes, List<GuideValues.ValueSet> sets) {
+        Map<String, GuideModel.Binding> bindings = new LinkedHashMap<>();
+        Map<String, ValueList> first = new LinkedHashMap<>();
+        Set<String> attributes = new HashSet<>();
+        for (GuideModel.ModelClass one : classes) {
+            for (GuideModel.Attribute attribute : one.attributes()) {
+                attributes.add(one.name() + "." + attribute.name());
+            }
+        }
+        for (ValueList list : valueLists) {
+            Element element = byId.get(list.id());
+            if (element != null && !list.ownId()) {
+                element.removeAttribute("id");
+            }
+            ValueList before = first.putIfAbsent(list.name(), list);
+            if (before != null) {
+                messages.add(list.source() + ":" + list.line() + ": the value set \"" + list.name() + "\" has a list already, at "
+                        + before.source() + " line " + before.line() + "; this list is not written");
+                continue;
+            }
+            String among = " the value set \"" + list.name() + "\"";
+            Map<String, GuideValues.Member> members = new LinkedHashMap<>();
+            List<GuideValues.NamedSet> named = new ArrayList<>();
+            for (Map.Entry<String, Integer> item : list.items()) {
+                String at = list.source() + ":" + item.getValue() + ": ";
+                List<KonceptTokens.Found> marks = KonceptTokens.find(item.getKey()).stream().filter(mark -> !mark.kind().equals("nid")).toList();
+                if (marks.isEmpty()) {
+                    messages.add(at + "the item names no concept; it is left out of" + among);
+                    continue;
+                }
+                if (marks.size() > 1) {
+                    messages.add(at + "the item names more than one concept; the first is the member of" + among);
+                }
+                KonceptTokens.Found mark = marks.getFirst();
+                String label = mark.label() == null || mark.label().isBlank() ? null : mark.label().strip();
+                GuideConcepts.ConceptSet set = sources.concepts().set(mark.kind(), mark.id()).orElse(null);
+                if (set != null) {
+                    String name = label == null ? set.concept().name() : label;
+                    String called = "the concept set \"" + name + "\"";
+                    if (!set.complete()) {
+                        messages.add(at + "the specification of " + called + " is not complete; the set is left out of" + among);
+                    } else if (set.members().isEmpty()) {
+                        messages.add(at + called + " has no member under the card's view; it is left out of" + among);
+                    } else {
+                        named.add(new GuideValues.NamedSet(set, name, list.source(), item.getValue()));
+                    }
+                    continue;
+                }
+                GuideConcepts.Concept concept = sources.concepts().find(mark.kind(), mark.id()).orElse(null);
+                if (concept == null) {
+                    messages.add(at + "the concept " + (label == null ? "" : "\"" + label + "\", ") + "written k:" + mark.kind() + "=" + mark.id()
+                            + (label == null ? " " : ", ") + "is not in the knowledge base; it is left out of" + among);
+                    continue;
+                }
+                if (!concept.active()) {
+                    messages.add(at + "the concept \"" + (label == null ? concept.name() : label)
+                            + "\" is inactive in the knowledge base; it is a member of" + among + " all the same");
+                }
+                members.putIfAbsent(concept.isPublic() ? concept.system() + "|" + concept.code() : concept.id(),
+                        new GuideValues.Member(concept, list.source(), item.getValue()));
+            }
+            if (members.isEmpty() && named.isEmpty()) {
+                messages.add(list.source() + ":" + list.line() + ": the value set \"" + list.name() + "\" has no member; no value set is written for it");
+                continue;
+            }
+            String title = "";
+            String description = "";
+            if (element != null) {
+                for (Node child : GuideXhtml.children(element)) {
+                    if (title.isEmpty() && child instanceof Element part && GuideXhtml.hasClass(part, "title")) {
+                        title = said(part);
+                    }
+                }
+                description = paragraphAbove(element);
+                linkBelow(element, element.getNextSibling(), "Value set: ", "ValueSet-" + list.name(), list.name());
+            }
+            GuideValues.ValueSet stated = new GuideValues.ValueSet(list.name(), title, description, list.source(), list.line(),
+                    List.copyOf(members.values()), named);
+            sets.add(stated.saying(listed(stated)));
+            if (list.binds() == null) {
+                continue;
+            }
+            String at = list.source() + ":" + list.line() + ": ";
+            if (!attributes.contains(list.binds())) {
+                messages.add(at + "the value set \"" + list.name() + "\" is bound to \"" + list.binds()
+                        + "\", which no table in the document states; it is written with no binding");
+                continue;
+            }
+            GuideModel.Binding bound = bindings.get(list.binds());
+            if (bound != null) {
+                messages.add(at + "the attribute \"" + list.binds() + "\" has the value set \"" + bound.valueSet() + "\" already; \""
+                        + list.name() + "\" is not bound to it");
+                continue;
+            }
+            String strength = list.strength() == null ? GuideValues.STRENGTHS.getFirst() : list.strength().toLowerCase(java.util.Locale.ROOT);
+            if (!GuideValues.STRENGTHS.contains(strength)) {
+                messages.add(at + "the strength \"" + list.strength() + "\" is not required, extensible, preferred or example; "
+                        + "the binding is written as required");
+                strength = GuideValues.STRENGTHS.getFirst();
+            }
+            bindings.put(list.binds(), new GuideModel.Binding(list.name(), strength));
+        }
+        return bindings;
+    }
+
+    /**
+     * What a value set states of the members it lists for a concept set, and a message for each
+     * such set.
+     *
+     * @param set the value set
+     * @return the sentences for its description; empty when a rule states each of its concept sets whole
+     */
+    private String listed(GuideValues.ValueSet set) {
+        Set<String> sentences = new LinkedHashSet<>();
+        String day = java.time.LocalDate.now().toString();
+        for (GuideValues.NamedSet named : set.sets()) {
+            String at = named.source() + ":" + named.line() + ": ";
+            String called = "the concept set \"" + named.label() + "\"";
+            String among = " the value set \"" + set.name() + "\"";
+            int outside = named.set().outside().size();
+            if (GuideValues.how(named, set) == GuideValues.How.LISTED) {
+                int all = named.set().members().size();
+                messages.add(at + "FHIR has no form for the rule of " + called + "; its " + all + (all == 1 ? " member is" : " members are")
+                        + " listed in" + among);
+                sentences.add("FHIR has no form for the rule of this set. Its members are listed as the knowledge base gave them on " + day + ".");
+            } else if (outside > 0) {
+                messages.add(at + outside + (outside == 1 ? " member of " : " members of ") + called
+                        + (outside == 1 ? " is outside SNOMED CT; it is" : " are outside SNOMED CT; they are") + " listed after the rule in" + among);
+                sentences.add("The members outside SNOMED CT are listed as the knowledge base gave them on " + day + ".");
+            }
+        }
+        return String.join(" ", sentences);
+    }
+
+    /**
+     * Writes each concept's mark in the converted text as a reader reads it: the label its
+     * author wrote, or the name the knowledge base has for the concept when the mark has no
+     * label. A mark with neither stays as it is written. The text of a listing is the source of
+     * something, and stays as it is.
+     */
+    private void marks(Node node) {
+        for (Node child : GuideXhtml.children(node)) {
+            if (child instanceof Element element) {
+                String name = GuideXhtml.name(element);
+                if (!name.equals("pre") && !name.equals("code")) {
+                    marks(element);
+                }
+            } else if (child.getNodeType() == Node.TEXT_NODE && child.getNodeValue() != null && child.getNodeValue().contains("k:")) {
+                String text = child.getNodeValue();
+                StringBuilder out = new StringBuilder();
+                int from = 0;
+                for (KonceptTokens.Found mark : KonceptTokens.find(text)) {
+                    String name = mark.label() != null && !mark.label().isBlank() ? mark.label().strip()
+                            : mark.kind().equals("nid") ? null
+                            : sources.concepts().find(mark.kind(), mark.id()).map(GuideConcepts.Concept::name).filter(known -> !known.isEmpty()).orElse(null);
+                    out.append(text, from, mark.start()).append(name == null ? text.substring(mark.start(), mark.end()) : name);
+                    from = mark.end();
+                }
+                child.setNodeValue(out.append(text.substring(from)).toString());
+            }
+        }
+    }
+
+    /** What the fourth column says of each attribute, a text for each row under the header, as the page shows it. */
+    private static List<String> descriptions(Element table) {
+        List<String> out = new ArrayList<>();
+        int column = -1;
+        boolean header = true;
+        for (Element row : GuideXhtml.elements(table)) {
+            if (!GuideXhtml.name(row).equals("tr")) {
+                continue;
+            }
+            List<Element> cells = new ArrayList<>();
+            for (Node child : GuideXhtml.children(row)) {
+                if (child instanceof Element cell && GuideXhtml.name(cell).matches("t[dh]")) {
+                    cells.add(cell);
+                }
+            }
+            if (header) {
+                // the header row: where the column of the descriptions is
+                for (int i = 0; i < cells.size(); i++) {
+                    if (said(cells.get(i)).equalsIgnoreCase(COLUMNS.get(3))) {
+                        column = i;
+                    }
+                }
+                header = false;
+                continue;
+            }
+            out.add(column >= 0 && column < cells.size() ? said(cells.get(column)) : "");
+        }
+        return out;
+    }
+
+    /** The first paragraph of the section a table is in: what the document says of the table's class. */
+    private static String firstParagraph(Element table) {
+        Node section = table.getParentNode();
+        while (section instanceof Element element && !(GuideXhtml.name(element).equals("div") && element.getAttribute("class").matches("sect[0-9]"))) {
+            section = section.getParentNode();
+        }
+        if (!(section instanceof Element within)) {
+            return "";
+        }
+        for (Element element : GuideXhtml.elements(within)) {
+            if (GuideXhtml.name(element).equals("div") && GuideXhtml.hasClass(element, "paragraph")) {
+                return said(element);
+            }
+        }
+        return "";
+    }
+
+    /** The words of an element in one line. */
+    private static String said(Element element) {
+        return GuideXhtml.text(element).replaceAll("\\s+", " ").strip();
     }
 
     // ---- the blocks Komet draws ----------------------------------------------------------
@@ -1083,6 +1878,23 @@ public final class GuideExport {
         // FHIR R4 names the file of a page once, as nameUrl. R5 names it twice: the file it is
         // written from and the file it is published as. HL7's template finds the page by the first.
         boolean r4 = facts.get("fhir-version").startsWith("4");
+        // The publisher gives each artifact an OID under the root the guide states, and keeps the
+        // OIDs it has given in input/resources/oids.ini, a file of the guide that no export writes
+        // or removes. R5 states a parameter of the publisher by a code of the publisher's own code
+        // system; R4 has no place for such a code, so there it is one more of the extensions above.
+        String oidRoot = facts.get(OID_ROOT, null);
+        List<Object> stated = new ArrayList<>();
+        if (oidRoot != null && r4) {
+            parameters.add(GuideJson.object(
+                    "extension", List.of(
+                            GuideJson.object("url", "code", "valueCode", OID_ROOT),
+                            GuideJson.object("url", "value", "valueString", oidRoot)),
+                    "url", tools + "ig-parameter"));
+        } else if (oidRoot != null) {
+            stated.add(GuideJson.object(
+                    "code", GuideJson.object("system", "http://hl7.org/fhir/tools/CodeSystem/ig-parameters", "code", OID_ROOT),
+                    "value", oidRoot));
+        }
         List<Object> tree = new ArrayList<>();
         tree.add(node(home, r4));
         for (Page page : pages) {
@@ -1110,7 +1922,8 @@ public final class GuideExport {
                 "fhirVersion", List.of(facts.get("fhir-version")),
                 "definition", GuideJson.object(
                         "extension", parameters,
-                        "page", root));
+                        "page", root,
+                        "parameter", stated.isEmpty() ? null : stated));
     }
 
     private static Map<String, Object> node(Page page, boolean r4) {

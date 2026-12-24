@@ -154,6 +154,24 @@ public final class GuideFacts {
         return true;
     }
 
+    /**
+     * States one more fact in the file of facts of a folder, at its end, under a line that says
+     * what the fact is. The export states so what it learns at its first run on a folder, and
+     * replaces nothing a person wrote.
+     *
+     * @param folder  the guide's folder
+     * @param key     the fact
+     * @param value   its value
+     * @param comment what the fact is, in a sentence for a person who reads the file
+     * @throws IOException when the file cannot be written
+     */
+    static void state(Path folder, String key, String value, String comment) throws IOException {
+        Path file = folder.resolve(FILE);
+        String before = Files.readString(file, StandardCharsets.UTF_8);
+        Files.writeString(file, before + (before.isEmpty() || before.endsWith("\n") ? "" : "\n") + "\n# " + comment + "\n"
+                + key + " = " + escaped(value) + "\n", StandardCharsets.UTF_8);
+    }
+
     /** A file's name as the short name of a guide: lower-case letters, digits and hyphens. */
     static String code(String fileName) {
         String stem = fileName.replaceFirst("^.*/", "").replaceFirst("\\.[A-Za-z0-9]+$", "");

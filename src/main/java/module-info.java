@@ -69,6 +69,10 @@ module komet.stamped.document {
 
     // The way one concept a document names is written ahead of its block, which the plugin that writes concepts provides.
     uses network.ike.komet.document.DocumentConceptWriter;
+    // The concept set a value set's list names, and the form of a questionnaire block, for the export of an HL7 guide:
+    // the plugin that has the two provides both readers.
+    uses network.ike.komet.document.guide.GuideSetReader;
+    uses network.ike.komet.document.guide.GuideFormReader;
     // The commands another plugin adds to the Documents tray and to the document card's More menu.
     uses network.ike.komet.document.DocumentCommand;
     // The two commands of an HL7 guide in the card's More menu: write its folder, and run HL7's publisher on it.

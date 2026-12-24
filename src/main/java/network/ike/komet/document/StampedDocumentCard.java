@@ -5492,7 +5492,9 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
             includes.add(new network.ike.komet.document.guide.GuideSources.Include(include.in().path(), at, include.target(),
                     include.child() == null ? null : include.child().path()));
         }
-        return new network.ike.komet.document.guide.GuideSources(files, includes, path -> drawn.getOrDefault(path, List.of()));
+        // the knowledge base under the card's view, for the concepts the document names
+        return new network.ike.komet.document.guide.GuideSources(files, includes, path -> drawn.getOrDefault(path, List.of()),
+                network.ike.komet.document.guide.GuideConcepts.of(view()));
     }
 
     /**

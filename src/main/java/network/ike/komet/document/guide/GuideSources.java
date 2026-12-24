@@ -33,8 +33,9 @@ import java.util.function.Function;
  * @param includes each include line of a member and the member it shows
  * @param drawn    the drawn blocks of a member, by the member's path: none for a member whose
  *                 blocks are all text
+ * @param concepts the knowledge base, as the export asks it about a concept that a document names
  */
-public record GuideSources(List<Member> members, List<Include> includes, Function<String, List<Drawn>> drawn) {
+public record GuideSources(List<Member> members, List<Include> includes, Function<String, List<Drawn>> drawn, GuideConcepts concepts) {
 
     /**
      * One document.
@@ -91,14 +92,26 @@ public record GuideSources(List<Member> members, List<Include> includes, Functio
         }
     }
 
-    /** Makes one; the lists are copied. */
+    /** Makes one; the lists are copied, and a knowledge base that is null has no concept. */
     public GuideSources {
         members = List.copyOf(members);
         includes = List.copyOf(includes);
+        concepts = concepts == null ? GuideConcepts.NONE : concepts;
     }
 
     /**
-     * A document with no drawn block.
+     * A document read with no knowledge base open.
+     *
+     * @param members  the documents, the one the person opened first
+     * @param includes each include line and the member it shows
+     * @param drawn    the drawn blocks of a member, by the member's path
+     */
+    public GuideSources(List<Member> members, List<Include> includes, Function<String, List<Drawn>> drawn) {
+        this(members, includes, drawn, GuideConcepts.NONE);
+    }
+
+    /**
+     * A document with no drawn block, read with no knowledge base open.
      *
      * @param members  the documents, the one the person opened first
      * @param includes each include line and the member it shows

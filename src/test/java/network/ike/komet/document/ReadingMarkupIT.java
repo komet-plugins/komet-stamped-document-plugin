@@ -114,6 +114,20 @@ class ReadingMarkupIT {
 
             How diabetic members`' eyes are examined.
 
+            .The kinds of a choice
+            [model-choice=KindChoice]
+            . The first kind
+            . The second kind
+
+            What follows the first three steps.
+
+            .A unit of measure
+            [model-class=UCUMUnit]
+            What one unit is.
+
+            [start=4]
+            . The fourth step
+
             .Vehicles
             |===
             | Vehicle | Route
@@ -144,7 +158,7 @@ class ReadingMarkupIT {
     /** What no drawn text holds: each a piece of the markup above. */
     private static final List<String> MARKUP = List.of(":doctype", ":toc!", "// The byline", "as the lab's briefs", ":case-author", ":table-caption",
             "Where the topics", "ifndef::", ":adoc:", ":drafting-notes", "++++", "<style>", "font-size", "byline", "subs=", "-in-brief",
-            "Topic: In Brief", ":topic-", "in a paragraph of its own", "[[", "<<<", "ifdef::", "endif::");
+            "Topic: In Brief", ":topic-", "in a paragraph of its own", "[[", "<<<", "ifdef::", "endif::", "model-choice", "start=4", "model-class", ".A unit");
 
     @TempDir
     Path root;
@@ -235,6 +249,12 @@ class ReadingMarkupIT {
         assertTrue(texts.stream().noneMatch(t -> t.startsWith("•")), "a labeled list has no bullets: " + texts);
 
         assertTrue(texts.contains("How diabetic members’ eyes are examined."), "the typographic apostrophe is one: " + texts);
+        assertTrue(texts.contains("The kinds of a choice"), "a list's title is drawn, and no line of attributes above the list: " + texts);
+        assertTrue(bold.contains("The kinds of a choice"), "in bold: " + bold);
+        assertTrue(texts.stream().anyMatch(t -> t.endsWith("The first kind")), "the list's items are drawn: " + texts);
+        assertTrue(texts.stream().anyMatch(t -> t.endsWith("The fourth step")), "and those of a list with attributes alone: " + texts);
+        assertTrue(texts.contains("What one unit is."), "a paragraph with a title and a line of attributes is its words: " + texts);
+        assertTrue(captions.contains("A unit of measure"), "and its title is the caption above it: " + captions);
         assertTrue(captions.contains("Vehicles"), "the table is captioned by its title alone: " + captions);
         assertTrue(captions.stream().noneMatch(c -> c.startsWith("Table")), captions.toString());
         assertTrue(texts.contains("Drafting notes follow."), "what the conditional keeps is drawn: " + texts);

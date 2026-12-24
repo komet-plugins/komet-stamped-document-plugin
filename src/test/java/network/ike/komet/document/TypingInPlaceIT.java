@@ -442,6 +442,34 @@ class TypingInPlaceIT {
     }
 
     @Test
+    void aParagraphsTitleAndItsLineOfAttributesAreNotDrawnInItsWordsAndStayInItsSource() throws Exception {
+        StampedDocumentCard card = open(repository("titled", """
+                = titled
+
+                The opening paragraph.
+
+                .A unit of measure
+                [model-class=UCUMUnit]
+                What one unit is.
+                """));
+        RichTextArea text = text(card, "What one unit is.");
+        caret(text, "What one ".length());
+        type(text, "small ");
+        await("the words are saved", () -> source(card).contains("What one small unit is."));
+        settle();
+        List<String> source = source(card);
+        int at = source.indexOf(".A unit of measure");
+        assertEquals(List.of("[model-class=UCUMUnit]", "What one small unit is."), source.subList(at + 1, at + 3), "the two lines stand as they stood");
+
+        RichTextArea typed = text(card, "What one small unit is.");
+        caret(typed, 0);
+        press(typed, KeyCode.BACK_SPACE);
+        settle();
+        assertTrue(status(card).contains("this block is not joined to the one before"), status(card));
+        assertEquals(source, source(card), "a title and a line of attributes cannot stand inside the paragraph before");
+    }
+
+    @Test
     void aBlockLeftWithoutWordsHasItsWordsBack() throws Exception {
         StampedDocumentCard card = open(repository("emptied"));
         List<String> committed = source(card);
@@ -585,13 +613,17 @@ class TypingInPlaceIT {
     private int day;
 
     private Path repository(String name) throws Exception {
+        return repository(name, TEXT.formatted(name));
+    }
+
+    private Path repository(String name, String text) throws Exception {
         Path dir = Files.createDirectories(root.resolve(name));
         git(dir, "init", "-q", "-b", "main");
         git(dir, "config", "user.name", "writer");
         git(dir, "config", "user.email", "writer@example.test");
         git(dir, "config", "commit.gpgsign", "false");
         git(dir, "config", "core.hooksPath", "/dev/null");
-        Files.writeString(dir.resolve(name + ".adoc"), ":topic-id: typing-in-place-" + name + "\n" + TEXT.formatted(name));
+        Files.writeString(dir.resolve(name + ".adoc"), ":topic-id: typing-in-place-" + name + "\n" + text);
         git(dir, "add", name + ".adoc");
         git(dir, "commit", "-q", "--no-gpg-sign", "--date=2026-06-" + String.format("%02d", ++day) + "T12:00:00", "-m", "Add the " + name + " document");
         return dir;

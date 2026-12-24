@@ -1514,7 +1514,10 @@ public final class DocumentSurfaceView {
             StoredBlock theirs = above == null || above.member != area.member ? null : above.block;
             if (mine.kind() != Block.Kind.PARAGRAPH || theirs == null || theirs.kind() != Block.Kind.PARAGRAPH || above.typist == null
                     || from < 2 || !all.get(from - 1).isBlank() || all.get(from - 2).isBlank()
-                    || above.lines.isEmpty() || !all.get(from - 2).equals(above.lines.getLast().text())) {
+                    || above.lines.isEmpty() || !all.get(from - 2).equals(above.lines.getLast().text())
+                    // a title or a line of attributes above the words would end the paragraph before it, not join it
+                    || session.lines().stream().map(l -> l.text().strip()).anyMatch(t -> ATTRIBUTE_LINE.matcher(t).matches()
+                            || ANCHOR_LINE.matcher(t).matches() || !mine.title().isEmpty() && BLOCK_TITLE_LINE.matcher(t).matches())) {
                 host.status("Backspace at the start joins a paragraph to the paragraph before it: this block is not joined to the one before.");
                 return;
             }
@@ -2921,12 +2924,19 @@ public final class DocumentSurfaceView {
                 if (print && nesting == 0 && !printable(own).isEmpty()) {
                     modelOrdinal++;
                 }
-                // a comment among a paragraph's lines, an end::brief[] under its last words, draws nothing, as it prints nothing
+                // a comment among a paragraph's lines, an end::brief[] under its last words, draws nothing, as it prints nothing;
+                // nor does a line of attributes or an anchor above its words, and its title is the caption above it, as a table's is
+                String titled = print || block.title().isEmpty() ? null : own.stream().map(l -> l.text().strip()).filter(t -> BLOCK_TITLE_LINE.matcher(t).matches())
+                        .findFirst().orElse(null);
                 java.util.function.Function<List<StoredLine>, LineRunModel.Spec> read = lines -> withoutEmptyLines(paragraphs(lines, " ", st.prose(),
-                        t -> t.strip().startsWith("//") ? "" : readingProse(t)));
+                        t -> t.strip().startsWith("//") || ATTRIBUTE_LINE.matcher(t.strip()).matches() || ANCHOR_LINE.matcher(t.strip()).matches()
+                                || t.strip().equals(titled) ? "" : readingProse(t)));
                 typedAs(block, read, 0);
-                addProse(member, block, own, print ? paragraphs(own, " ", st.prose(), DocumentSurfaceView::printProse) : read.apply(own), depth, true, section);
+                Area area = addProse(member, block, own, print ? paragraphs(own, " ", st.prose(), DocumentSurfaceView::printProse) : read.apply(own), depth, true, section);
                 typedAs = null;
+                if (titled != null && area != null) {
+                    title(area, block);
+                }
             }
             case ADMONITION -> {
                 if (print && nesting == 0) {
@@ -2986,8 +2996,13 @@ public final class DocumentSurfaceView {
                 }
                 if (print) {
                     caption(member, block, network.ike.komet.document.print.TypstWriter.TITLE_SCALE, depth, section);
-                } else if (!own.isEmpty()) {
-                    addProse(member, block, own, paragraphs(own, " ", st.bold(), t -> t.replaceFirst("^\\.", "")), depth, false, section);
+                } else {
+                    // A list's own lines are its title and its attributes. The Reading view draws the title: a line of
+                    // attributes or an anchor above a list is its source, which the Source view shows, as a table's is.
+                    List<StoredLine> titled = own.stream().filter(l -> BLOCK_TITLE_LINE.matcher(l.text().strip()).matches()).toList();
+                    if (!titled.isEmpty()) {
+                        addProse(member, block, titled, paragraphs(titled, " ", st.bold(), t -> t.replaceFirst("^\\.", "")), depth, false, section);
+                    }
                 }
                 nesting++;
                 listDepth++;
