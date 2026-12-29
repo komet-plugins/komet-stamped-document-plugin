@@ -201,6 +201,40 @@ public final class VertexReader {
     }
 
     /**
+     * The lines of a document's header as last committed, from its first line to the one before the
+     * first blank line. Only those lines are read, so a document that is long costs no more than a
+     * short one: for a search of many documents by an attribute of their headers.
+     *
+     * @param anchor the root vertex's id
+     * @return the lines, empty when the anchor is no vertex document
+     */
+    static List<String> header(PublicId anchor) {
+        List<String> lines = new ArrayList<>();
+        if (isVertexDocument(anchor)) {
+            header(EntityService.get().nidForPublicId(anchor), lines);
+        }
+        return lines;
+    }
+
+    /** Adds the lines beneath a vertex up to the first blank one; whether that one was reached. */
+    private static boolean header(long nid, List<String> lines) {
+        SemanticEntityVersion latest = latest(nid, false);
+        if (latest == null || latest.state() != State.ACTIVE || !(latest.fieldValues().get(0) instanceof EntityVertex vertex)) {
+            return false;
+        }
+        if (vertex.properties().containsKey(KometConcept.LINE_SOURCE.nid())) {
+            String text = text(vertex, KometConcept.LINE_SOURCE);
+            return text.isBlank() || !lines.add(text);
+        }
+        for (long member : members(vertex)) {
+            if (header(member, lines)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Reads a parent's members in order: a line goes to {@code lines} with its references, a block
      * to {@code blocks} with its own members read in turn. A member whose latest version is inactive
      * was removed and is skipped.

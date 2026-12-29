@@ -413,10 +413,11 @@ final class DocumentNavigatorTray implements KlSidebarTray {
 
             @Override
             public void made(PublicId anchor, String title, String sentence) {
-                status.setText(sentence);
                 selectKept = anchor;
                 readKept();
                 openKept(anchor, title);
+                // last, so that it stays when a card shows the document already, which openKept says and then clears
+                status.setText(sentence);
             }
         };
     }

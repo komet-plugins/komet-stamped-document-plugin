@@ -184,6 +184,18 @@ public final class KeptHereDocuments {
         return GitDocumentExporter.export(anchor, false).map(GitDocumentExporter.Exported::lines);
     }
 
+    /**
+     * The lines of a document's header as last saved, from its title to the line before the first
+     * blank one, read without the rest of the document.
+     *
+     * @param anchor the document's anchor
+     * @return them, empty when the knowledge base has no text of the document
+     */
+    public static List<String> header(PublicId anchor) {
+        return VertexReader.isVertexDocument(anchor) ? VertexReader.header(anchor)
+                : lines(anchor).orElse(List.of()).stream().takeWhile(line -> !line.isBlank()).toList();
+    }
+
     // ── Copy into This Knowledge Base ─────────────────────────────────────────
 
     /**

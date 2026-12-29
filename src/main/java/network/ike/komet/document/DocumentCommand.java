@@ -92,12 +92,13 @@ public interface DocumentCommand {
         void status(String sentence);
 
         /**
-         * Shows a document saved only in this knowledge base that the command made: the tray lists
-         * and selects it, and it is opened. Call on the JavaFX thread.
+         * Shows a document of this knowledge base that the command made, or that it found here in
+         * place of making another: the tray lists and selects it, and it is opened as it is, on the
+         * card that shows it already when one does. Call on the JavaFX thread.
          *
          * @param anchor   the document's anchor
          * @param title    its title
-         * @param sentence what was done, for the status line
+         * @param sentence what was done, for the status line, where it stays
          */
         void made(PublicId anchor, String title, String sentence);
     }

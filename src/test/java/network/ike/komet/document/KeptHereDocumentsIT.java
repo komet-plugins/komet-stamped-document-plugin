@@ -128,6 +128,38 @@ class KeptHereDocumentsIT {
                 "a knowledge base kept only in memory keeps no document");
     }
 
+    /** The header alone, for a search of many documents by an attribute: what is after the first blank line, or not saved, is not in it. */
+    @Test
+    void theHeaderAloneIsReadToTheFirstBlankLine() throws Exception {
+        List<String> given = List.of("= A form", ":cde-record: nih-cde:abc", ":kept-for: an export", "", ":not-in-the-header: no", "", "A paragraph.");
+        PublicId anchor = KeptHereDocuments.newDocument("A form", given, edit, false).anchor();
+        assertEquals(given.subList(0, 3), KeptHereDocuments.header(anchor));
+
+        long root = GitDocumentMaterializer.load(anchor, true).orElseThrow().root().nid();
+        DocumentEditor.addBlock(anchor, root, Block.Kind.PARAGRAPH, "Not saved yet.", edit);
+        assertEquals(given.subList(0, 3), KeptHereDocuments.header(anchor), "as last saved");
+        assertTrue(DocumentEditor.cancel(anchor));
+
+        PublicId titleAlone = KeptHereDocuments.newDocument("A title alone", edit, false).anchor();
+        assertEquals(List.of("= A title alone"), KeptHereDocuments.header(titleAlone));
+
+        Path dir = repository("header-of-a-file");
+        Files.writeString(dir.resolve("filed.adoc"), "= Filed\n:cde-record: nih-cde:abc\n\nA line.\n");
+        commit(dir, "Write it", "Ada Lovelace", "ada@example.test");
+        System.setProperty(VertexMaterializer.MODEL_PROPERTY, "prose");
+        PublicId prose;
+        try {
+            prose = GitDocumentMaterializer.materialize(dir, dir.resolve("filed.adoc")).anchor();
+        } finally {
+            System.clearProperty(VertexMaterializer.MODEL_PROPERTY);
+        }
+        PublicId vertex = GitDocumentMaterializer.materialize(dir, dir.resolve("filed.adoc")).anchor();
+        assertFalse(VertexReader.isVertexDocument(prose), "a document stored in the way before this one");
+        for (PublicId file : List.of(prose, vertex)) {
+            assertEquals(List.of("= Filed", ":cde-record: nih-cde:abc"), KeptHereDocuments.header(file));
+        }
+    }
+
     @Test
     void aNewDocumentHasItsTitleAloneAndAnIdentityOfItsOwn() {
         long before = System.currentTimeMillis();
