@@ -15,6 +15,7 @@
  */
 package network.ike.komet.document;
 
+import dev.ikm.komet.layout.KlSidebarIcons;
 import dev.ikm.komet.layout.tray.KlSidebarTray;
 import dev.ikm.komet.layout.tray.KlSidebarTrayProvider;
 
@@ -38,7 +39,7 @@ public final class DocumentNavigatorTrayProvider implements KlSidebarTrayProvide
 
     @Override
     public String iconShape() {
-        return "M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6Zm4 18H6V4h7v5h5v11ZM8 12h8v2H8v-2Zm0 4h8v2H8v-2Z";
+        return KlSidebarIcons.DOCUMENT;
     }
 
     @Override
