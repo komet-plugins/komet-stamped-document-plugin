@@ -186,6 +186,13 @@ public final class VertexMaterializer {
      * is its record, and the result's note says so. When it cannot be dropped, the run goes on as
      * before and the note says why it was not rebuilt.
      *
+     * <p>A commit is written at the time its place in the history gives it ({@link CommitTimes}):
+     * git dates commits in whole seconds, and two commits of one second get two times. A document
+     * whose git source names a commit at another time was stored by a build that gave both one time,
+     * so that the later commit took the earlier one's place or stood beside it at the same time. It
+     * is dropped and materialized again from git too. When it cannot be dropped, those commits are
+     * written again, each at its own time, and the note says so.
+     *
      * @param repoRoot working-tree root
      * @param file     path within it, absolute or root-relative
      * @param onlyNew  skip commits the store already records
@@ -206,6 +213,39 @@ public final class VertexMaterializer {
             LOG.info("{}: {}; rebuilding from git", differ.name, differ.reason);
             return write(repoRoot, file, false, false).noted("Rebuilt from git: its stored sentences differed from what this "
                     + "build's sentence splitter finds (" + differ.reason + ").");
+        } catch (OtherTimes other) {
+            try {
+                DocumentScopes.dropForRebuild(other.anchor);
+            } catch (IllegalStateException | IllegalArgumentException | UnsupportedOperationException refused) {
+                LOG.warn("{}: {} commit(s) stored at another time than their place in the history gives; not rebuilt from git: {}",
+                        other.name, other.commits, refused.getMessage());
+                String why = String.valueOf(refused.getMessage());
+                return write(repoRoot, file, onlyNew, false).noted("It was stored before commits made in the same second were given "
+                        + "times of their own, and it was not rebuilt from git: " + why + (why.endsWith(".") ? "" : ".")
+                        + " Those commits were written again, each at its own time.");
+            }
+            LOG.info("{}: {} commit(s) stored at another time than their place in the history gives; rebuilding from git",
+                    other.name, other.commits);
+            return write(repoRoot, file, false, false).noted("Rebuilt from git: it was stored before commits made in the same second "
+                    + "were given times of their own.");
+        }
+    }
+
+    /**
+     * Thrown before a run writes anything, when the document's git source names a commit at another
+     * time than its place in the history gives it ({@link CommitTimes}).
+     */
+    private static final class OtherTimes extends RuntimeException {
+
+        private final PublicId anchor;
+        private final String name;
+        private final int commits;
+
+        OtherTimes(PublicId anchor, String name, int commits) {
+            super(name + ": " + commits + " commit(s) stored at another time than their place in the history gives", null, false, false);
+            this.anchor = anchor;
+            this.name = name;
+            this.commits = commits;
         }
     }
 
@@ -230,7 +270,8 @@ public final class VertexMaterializer {
     /**
      * One materialization run.
      *
-     * @param check whether to stop with {@link SentencesDiffer} when the store's sentences differ from the derived ones
+     * @param check whether to stop with {@link SentencesDiffer} when the store's sentences differ from the derived ones,
+     *              and with {@link OtherTimes} when the store names a commit at another time than its place in the history gives
      */
     private static GitDocumentMaterializer.Result write(Path repoRoot, Path file, boolean onlyNew, boolean check) throws IOException {
         requirePresent(TERMS);
@@ -239,6 +280,7 @@ public final class VertexMaterializer {
         try (GitRepo repo = GitRepo.open(repoRoot)) {
             String branch = repo.branch();
             StampHistory history = repo.stampHistoryOf(file);
+            CommitTimes times = CommitTimes.of(history.events());
             Path relative = history.file();
             String path = relative.toString().replace('\\', '/');
             Optional<java.util.UUID> declared;
@@ -261,7 +303,7 @@ public final class VertexMaterializer {
             if (patternWritten && SharedDocuments.shared(root.publicId())) {
                 // A document is named by its working tree's folder and its path, so two repositories whose folders
                 // have one name can hold two documents of one identity. A shared one may be someone else's.
-                Set<String> theirs = recordedCommits(root);
+                Set<String> theirs = recordedCommits(root).keySet();
                 if (history.events().stream().noneMatch(event -> theirs.contains(event.commit().sha()))) {
                     throw new IOException("A shared document named " + component + "/" + path + " is in this knowledge base, and it is not"
                             + " this file: they have no commit in common. Rename the folder " + component + " to open this file too.");
@@ -272,14 +314,33 @@ public final class VertexMaterializer {
                 // Known by its document ID, and its history as git walks it now shares no commit with the copy the
                 // knowledge base holds: a rename git does not follow starts the history again. Read it afresh,
                 // rather than write its lines beside the copy's.
-                Set<String> held = recordedCommits(root);
+                Set<String> held = recordedCommits(root).keySet();
                 if (!held.isEmpty() && history.events().stream().noneMatch(event -> held.contains(event.commit().sha()))) {
                     LOG.info("{}: its history shares no commit with the copy held under its document ID; reading it afresh", path);
                     DocumentScopes.dropForRebuild(root.publicId());
                     patternWritten = false;
                 }
             }
-            Set<String> recorded = patternWritten && onlyNew ? recordedCommits(root) : Set.of();
+            // A commit is in the store when the document's git source names it at the time its place in the history
+            // gives it. One named at another time is from a build that gave two commits of one second one time: the
+            // run stops for a rebuild from git, or, where that was refused, writes the commit again at its time.
+            Map<String, Set<Long>> named = patternWritten ? recordedCommits(root) : Map.of();
+            Set<String> recorded = new HashSet<>();
+            int otherTimes = 0;
+            for (CommitEvent event : history.events()) {
+                Set<Long> at = named.get(event.commit().sha());
+                if (at != null && at.contains(times.of(event.commit()))) {
+                    recorded.add(event.commit().sha());
+                } else if (at != null) {
+                    otherTimes++;
+                }
+            }
+            if (check && otherTimes > 0) {
+                throw new OtherTimes(root.publicId(), name, otherTimes);
+            }
+            if (!onlyNew) {
+                recorded = Set.of();
+            }
             int lines = 0;
             int blocks = 0;
             int references = 0;
@@ -326,8 +387,9 @@ public final class VertexMaterializer {
                     unchecked = false;                           // before the first write: what it compares against must be what the store holds
                     requireSentencesAsDerived(root.publicId(), name, patternId, last);
                 }
-                GitStampTerms.GitStamp stamp = DocumentIdentity.underOwnModule(
-                        GitStampTerms.GitStamp.of(adapter.coordinatesOf(event, DocumentModules.component(component, path), branch)), keyed);
+                GitStampTerms.GitStamp stamp = DocumentIdentity.underOwnModule(times.at(
+                        GitStampTerms.GitStamp.of(adapter.coordinatesOf(event, DocumentModules.component(component, path), branch)),
+                        event.commit().sha()), keyed);
                 GitStampVocabulary.seedIfAbsent(stamp, adapter.author(event.commit().author()));
                 Map<String, Written> now = null;
                 List<GitDocumentMaterializer.Narration> narrated = new ArrayList<>();
@@ -485,7 +547,7 @@ public final class VertexMaterializer {
         Semantic source = semantic("vertex-source:" + key);
         boolean patternWritten = !GitStampVocabulary.entityAbsent(EntityProxy.Pattern.make(patternId));
         if (patternWritten) {
-            Set<String> recorded = recordedCommits(rootVertex);
+            Set<String> recorded = recordedCommits(rootVertex).keySet();
             // a file known by its document ID and renamed or moved is read again at its new path
             boolean samePath = GitDocumentMaterializer.recordedPath(rootVertex.publicId()).map(path::equals).orElse(true);
             if (recorded.contains(revision) && samePath || DocumentEditor.pending(rootVertex.publicId()).isPresent()) {
@@ -1188,9 +1250,9 @@ public final class VertexMaterializer {
         return derived instanceof LongIdList want && stored instanceof LongIdList have && java.util.Arrays.equals(want.toArray(), have.toArray());
     }
 
-    /** The commit SHAs the document's git source already records. */
-    private static Set<String> recordedCommits(Semantic root) {
-        Set<String> shas = new HashSet<>();
+    /** The commits the document's git source already records, by SHA, each with the times of the versions that name it. */
+    private static Map<String, Set<Long>> recordedCommits(Semantic root) {
+        Map<String, Set<Long>> shas = new HashMap<>();
         if (GitStampVocabulary.entityAbsent(root)) {
             return shas;
         }
@@ -1198,7 +1260,7 @@ public final class VertexMaterializer {
                 .semanticsForComponentOfPattern(root.nid(), KometPattern.GIT_SOURCE_PATTERN.nid()).toList()) {
             for (SemanticEntityVersion v : source.versions()) {
                 if (v.time() != Long.MAX_VALUE && v.fieldValues().size() > 1) {
-                    shas.add(String.valueOf(v.fieldValues().get(1)));
+                    shas.computeIfAbsent(String.valueOf(v.fieldValues().get(1)), sha -> new HashSet<>()).add(v.time());
                 }
             }
         }

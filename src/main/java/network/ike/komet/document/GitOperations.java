@@ -158,7 +158,8 @@ public final class GitOperations {
      * The people of one commit: git records who wrote the work and who committed it, and a STAMP has the first alone.
      *
      * @param sha       the full SHA
-     * @param time      the author time, in epoch milliseconds, as the commit's STAMP has it
+     * @param time      the author time, in epoch milliseconds, which git keeps in whole seconds; the commit's STAMP
+     *                  has it, or a time some milliseconds into that second ({@link CommitTimes})
      * @param author    the author as committed, before any mailmap
      * @param committer the committer as committed, before any mailmap
      */

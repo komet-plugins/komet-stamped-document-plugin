@@ -362,7 +362,10 @@ class AnnotationCardIT {
         });
     }
 
-    /** Git dates a commit to the second: an affirmation, a comment and a commit to the file in one second have one STAMP, and each has its commit. */
+    /**
+     * Git dates a commit to the second: a commit to the file, an affirmation and a comment in one second have a
+     * STAMP each, a millisecond apart in the order of the history ({@link CommitTimes}), and each has its commit.
+     */
     @Test
     void annotationsOfOneSecondHaveTheirOwnCommits() throws Exception {
         Path dir = repository("second");
@@ -378,8 +381,12 @@ class AnnotationCardIT {
         CommitSummaries summaries = CommitSummaries.read(anchor, dir, Path.of("second.adoc"));
 
         StoredLine line = GitDocumentMaterializer.load(anchor, true).orElseThrow().lines().get(3);
-        assertEquals(1, line.inForce().stream().map(a -> a.stamp().nid()).distinct().count(), "one STAMP");
-        assertEquals(changed, summaries.sha(line.inForce().getFirst().stamp().nid()).orElseThrow(), "for which the store has the commit that changed the file");
+        long second = java.time.Instant.parse(when).toEpochMilli();
+        assertEquals(second, GitDocumentMaterializer.commitTime(anchor, changed).orElseThrow(), "the commit that changed the file has git's time");
+        assertEquals(second + 1, annotation(line, AnnotationKind.AFFIRMATION).stamp().time(), "the affirmation is a millisecond after it");
+        assertEquals(second + 2, annotation(line, AnnotationKind.COMMENT).stamp().time(), "and the comment a millisecond after that");
+        assertEquals(Optional.empty(), summaries.sha(annotation(line, AnnotationKind.AFFIRMATION).stamp().nid()),
+                "the store has a SHA for the commit that changed the file alone");
         assertEquals(List.of(affirmed), summaries.annotationCommits(annotation(line, AnnotationKind.AFFIRMATION)));
         assertEquals(List.of(commented), summaries.annotationCommits(annotation(line, AnnotationKind.COMMENT)));
         assertEquals(List.of(), CommitSummaries.read(anchor, null, null).annotationCommits(annotation(line, AnnotationKind.COMMENT)),

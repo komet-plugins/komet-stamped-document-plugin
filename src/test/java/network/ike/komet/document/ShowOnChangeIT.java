@@ -120,7 +120,7 @@ class ShowOnChangeIT {
         Files.writeString(file, FIRST.replace("Third paragraph, as first written.", "Third paragraph, written again."));
         gitOn(dir, "2026-04-02T12:00:00Z", "commit", "-q", "--no-gpg-sign", "-am", "The third paragraph again");
         Files.writeString(file, Files.readString(file).replace("Fourth paragraph, as first written.", "Fourth paragraph, written again."));
-        // an hour later: two commits of one author in the same second are one STAMP
+        // an hour later than the commit before it
         gitOn(dir, "2026-04-02T13:00:00Z", "commit", "-q", "--no-gpg-sign", "-am", "The fourth paragraph again");
         StoredDocument document = GitDocumentMaterializer.load(GitDocumentMaterializer.materialize(dir, file).anchor(), true).orElseThrow();
 

@@ -1302,21 +1302,30 @@ public final class StampedDocumentCard extends AbstractHostCard implements Docum
 
     /** The lines of a member's file as it stood at a commit, when the commit's time can be told. Off the FX thread. */
     private static Optional<List<StoredLine>> linesAt(DocumentAssembly.Member member, Loaded loaded, Path root, String revision) {
-        java.util.OptionalLong time = commitTime(loaded, root, revision);
-        if (time.isEmpty() || member.document().anchor() == null) {
+        if (member.document().anchor() == null) {
+            return Optional.empty();
+        }
+        java.util.OptionalLong time = commitTime(member.document().anchor(), loaded, root, revision);
+        if (time.isEmpty()) {
             return Optional.empty();
         }
         return GitDocumentMaterializer.load(member.document().anchor(), false, time.getAsLong()).map(StoredDocument::lines);
     }
 
     /**
-     * The time of a commit, as the STAMPs of the lines it wrote carry it: from what the card read of
-     * the file's commits, else from the repository, since a commit an annotation names need not be
-     * one that changed the file.
+     * The time of a commit, as the STAMPs of the lines it wrote carry it: from the knowledge base,
+     * which names the commits that changed the file, each at the time it is stored under; else from
+     * what the card read of the file's commits; else from the repository, since a commit an
+     * annotation names need not be one that changed the file. The first two give a commit that git
+     * dates in the same second as the one before it a time of its own; git gives the second alone.
      */
-    private static java.util.OptionalLong commitTime(Loaded loaded, Path root, String revision) {
+    private static java.util.OptionalLong commitTime(PublicId anchor, Loaded loaded, Path root, String revision) {
         if (revision == null || !revision.matches("[0-9a-fA-F]{4,64}")) {
             return java.util.OptionalLong.empty();                 // only a commit's id is given to git
+        }
+        java.util.OptionalLong stored = GitDocumentMaterializer.commitTime(anchor, revision);
+        if (stored.isPresent()) {
+            return stored;
         }
         if (loaded != null) {
             for (Map.Entry<String, design.knowledge.stamp.adoc.model.StampRecord> known : loaded.summaries().records().entrySet()) {

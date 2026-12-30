@@ -377,7 +377,10 @@ class CommittersIT {
 
     // ── git ──────────────────────────────────────────────────────────────────
 
-    /** Each commit an hour after the one before: two commits of one author in the same second are one STAMP. */
+    /**
+     * Each commit an hour after the one before: a commit that only annotates is found by its author and the
+     * second it was made in, so two commits of one author in one second would be found together.
+     */
     private int hour;
 
     private Path repository(String name) throws Exception {

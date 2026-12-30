@@ -59,7 +59,7 @@ public final class Committers {
     private static final Logger LOG = LoggerFactory.getLogger(Committers.class);
 
     /** No committer known. */
-    public static final Committers NONE = new Committers(Map.of(), Map.of());
+    public static final Committers NONE = new Committers(Map.of(), Map.of(), Map.of());
 
     /** Each working tree's log, read again when HEAD moves: an assembly reads one tree once for each of its files. */
     private static final Map<Path, Log> LOGS = new ConcurrentHashMap<>();
@@ -84,7 +84,11 @@ public final class Committers {
     /** One commit's committer, the responsible person being the nid of a concept where the author is an assistant. */
     private record Verdict(Relation relation, Identity committer, long personNid) { }
 
-    /** What a commit's STAMP has of it: the author and the moment. A rebase keeps both, where the SHA changes. */
+    /**
+     * What a commit's STAMP has of it: the author and the moment, as git dates it, in whole seconds. A rebase
+     * keeps both, where the SHA changes. The STAMP's own time is that moment, or, for a further commit of a
+     * file in one second, some milliseconds into the second ({@link CommitTimes}).
+     */
     private record Authored(long authorNid, long time) { }
 
     /**
@@ -111,10 +115,13 @@ public final class Committers {
     private final Map<String, Verdict> bySha;
     /** The commits' SHAs, newest first, by what their STAMPs have of them: several where an author has several in one second. */
     private final Map<Authored, List<String>> byAuthored;
+    /** How many commits git dates in each second, by that second in epoch milliseconds: how far into it a commit's STAMP can be. */
+    private final Map<Long, Integer> inSecond;
 
-    private Committers(Map<String, Verdict> bySha, Map<Authored, List<String>> byAuthored) {
+    private Committers(Map<String, Verdict> bySha, Map<Authored, List<String>> byAuthored, Map<Long, Integer> inSecond) {
         this.bySha = bySha;
         this.byAuthored = byAuthored;
+        this.inSecond = inSecond;
     }
 
     /**
@@ -132,7 +139,9 @@ public final class Committers {
             Map<UUID, Map<UUID, Verdict>> verdicts = new HashMap<>();
             Map<String, Verdict> bySha = new HashMap<>();
             Map<Authored, List<String>> byAuthored = new HashMap<>();
+            Map<Long, Integer> inSecond = new HashMap<>();
             for (GitOperations.CommitPeople commit : log(root)) {
+                inSecond.merge(commit.time(), 1, Integer::sum);
                 Identity author = identities.computeIfAbsent(commit.author(), adapter::author);
                 Identity committer = identities.computeIfAbsent(commit.committer(), adapter::author);
                 Verdict verdict = verdicts.computeIfAbsent(author.uuid(), a -> new HashMap<>())
@@ -140,7 +149,7 @@ public final class Committers {
                 bySha.put(commit.sha(), verdict);
                 nidOf(author).ifPresent(nid -> add(byAuthored, new Authored(nid, commit.time()), commit.sha()));
             }
-            return new Committers(bySha, byAuthored);
+            return new Committers(bySha, byAuthored, inSecond);
         } catch (IOException | RuntimeException e) {
             LOG.info("Committers not read from {}: {}", root, e.getMessage());
             return NONE;
@@ -156,11 +165,13 @@ public final class Committers {
     static Committers merge(Collection<Committers> all) {
         Map<String, Verdict> bySha = new HashMap<>();
         Map<Authored, List<String>> byAuthored = new HashMap<>();
+        Map<Long, Integer> inSecond = new HashMap<>();
         for (Committers one : all.stream().distinct().toList()) {
             bySha.putAll(one.bySha);
             one.byAuthored.forEach((authored, commits) -> commits.forEach(sha -> add(byAuthored, authored, sha)));
+            one.inSecond.forEach((second, commits) -> inSecond.merge(second, commits, Math::max));
         }
-        return new Committers(bySha, byAuthored);
+        return new Committers(bySha, byAuthored, inSecond);
     }
 
     /**
@@ -192,13 +203,24 @@ public final class Committers {
      * The commits whose author and time a STAMP has. A commit that only annotates is found this way, since the
      * store records no SHA for it ({@link CommitSummaries#annotationCommits}).
      *
+     * <p>Git dates a commit in whole seconds, and its STAMP has that second: at its start, or, for a further
+     * commit of a file in one second, a millisecond later for each commit before it ({@link CommitTimes}). So
+     * the commits are those of the author in the STAMP's second. A time further into its second than the
+     * second has commits is no commit's time: it is of something written in the knowledge base.
+     *
      * @param stamp the STAMP
      * @return the SHAs, newest first; several where the author has several in that second; empty when the
      *         repository was not read or does not contain the commit, and for an uncommitted STAMP
      */
     List<String> commits(StampEntity<?> stamp) {
-        return stamp == null || stamp.time() == Long.MAX_VALUE ? List.of()
-                : byAuthored.getOrDefault(new Authored(stamp.authorNid(), stamp.time()), List.of());
+        if (stamp == null || stamp.time() == Long.MAX_VALUE) {
+            return List.of();
+        }
+        long second = CommitTimes.gitTime(stamp.time());
+        if (stamp.time() - second >= Math.max(1, inSecond.getOrDefault(second, 0))) {
+            return List.of();
+        }
+        return byAuthored.getOrDefault(new Authored(stamp.authorNid(), second), List.of());
     }
 
     private List<Verdict> verdicts(Optional<String> sha, StampEntity<?> stamp) {

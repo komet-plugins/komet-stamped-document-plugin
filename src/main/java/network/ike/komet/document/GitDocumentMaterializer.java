@@ -188,6 +188,7 @@ public final class GitDocumentMaterializer {
         try (GitRepo repo = GitRepo.open(repoRoot)) {
             String branch = repo.branch();
             StampHistory history = repo.stampHistoryOf(file);
+            CommitTimes times = CommitTimes.of(history.events());
             Path relative = history.file();
             String path = relative.toString().replace('\\', '/');
             Identity documentId = adapter.document(component, path);
@@ -203,7 +204,9 @@ public final class GitDocumentMaterializer {
             int blocks = 0;
             int references = 0;
             boolean anchorWritten = !DocumentVocabulary.entityAbsent(anchor);
-            Set<String> recorded = anchorWritten && onlyNew ? recordedCommits(anchor) : Set.of();
+            // Recorded at the time its place in the history gives it: a commit an earlier build wrote at the time of
+            // another commit of the same second is written again, at its own time (CommitTimes).
+            Set<String> recorded = anchorWritten && onlyNew ? recordedCommits(anchor, times) : Set.of();
             int skipped = 0;
             int narrations = 0;
             for (CommitEvent event : history.events()) {
@@ -232,7 +235,9 @@ public final class GitDocumentMaterializer {
                     skipped++;
                     continue;                                    // already in the store
                 }
-                GitStampTerms.GitStamp stamp = GitStampTerms.GitStamp.of(adapter.coordinatesOf(event, DocumentModules.component(component, path), branch));
+                GitStampTerms.GitStamp stamp = times.at(
+                        GitStampTerms.GitStamp.of(adapter.coordinatesOf(event, DocumentModules.component(component, path), branch)),
+                        event.commit().sha());
                 GitStampVocabulary.seedIfAbsent(stamp, adapter.author(event.commit().author()));
                 List<Retirement> retirements = new ArrayList<>();
                 List<Narration> narrated = new ArrayList<>();
@@ -956,15 +961,18 @@ public final class GitDocumentMaterializer {
         return snapshot;
     }
 
-    /** The commit SHAs the document's git-source versions already record. */
-    private static Set<String> recordedCommits(ConceptFacade anchor) {
+    /** The commit SHAs the document's git-source versions already record, each at the time its place in the history gives it. */
+    private static Set<String> recordedCommits(ConceptFacade anchor, CommitTimes times) {
         Set<String> shas = new HashSet<>();
         long anchorNid = EntityService.get().nidForPublicId(anchor.publicId());
         for (SemanticEntity<SemanticEntityVersion> source : EntityService.get()
                 .semanticsForComponentOfPattern(anchorNid, KometPattern.GIT_SOURCE_PATTERN.nid()).toList()) {
             for (SemanticEntityVersion v : source.versions()) {
                 if (v.time() != Long.MAX_VALUE && v.fieldValues().size() > 1) {
-                    shas.add(String.valueOf(v.fieldValues().get(1)));
+                    String sha = String.valueOf(v.fieldValues().get(1));
+                    if (times.gives(sha, v.time())) {
+                        shas.add(sha);
+                    }
                 }
             }
         }
@@ -1723,6 +1731,37 @@ public final class GitDocumentMaterializer {
             }
         }
         return Optional.empty();
+    }
+
+    /**
+     * The time a commit's content is stored under: that of the version of the document's git source
+     * that names the commit. It is git's time, or, for a commit git dates in the same second as an
+     * earlier commit of the file, the time its place in the history gives it ({@link CommitTimes}),
+     * so a read of the document as that commit left it asks for this time and not for git's.
+     *
+     * @param anchor   the document's anchor
+     * @param revision the commit's SHA, or the start of it
+     * @return the time, in epoch milliseconds; empty when no version of the document's source names
+     *         the commit, or the document is not in the knowledge base
+     */
+    public static java.util.OptionalLong commitTime(PublicId anchor, String revision) {
+        if (anchor == null || revision == null || revision.isBlank() || !PrimitiveData.get().hasPublicId(anchor)) {
+            return java.util.OptionalLong.empty();
+        }
+        long time = Long.MIN_VALUE;
+        for (SemanticEntity<SemanticEntityVersion> source : EntityService.get()
+                .semanticsForComponentOfPattern(PrimitiveData.nid(anchor), KometPattern.GIT_SOURCE_PATTERN.nid()).toList()) {
+            for (SemanticEntityVersion version : source.versions()) {
+                if (version.canceled() || version.time() == Long.MAX_VALUE || version.fieldValues().size() < 2) {
+                    continue;
+                }
+                String sha = String.valueOf(version.fieldValues().get(1));
+                if (sha.startsWith(revision) || revision.startsWith(sha)) {
+                    time = Math.max(time, version.time());
+                }
+            }
+        }
+        return time == Long.MIN_VALUE ? java.util.OptionalLong.empty() : java.util.OptionalLong.of(time);
     }
 
     private static SemanticEntityVersion latest(SemanticEntity<SemanticEntityVersion> entity) {

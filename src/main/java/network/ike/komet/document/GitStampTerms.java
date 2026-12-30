@@ -77,7 +77,8 @@ public final class GitStampTerms {
      *
      * @param stamp  concept identifying the STAMP itself (derived from the commit)
      * @param state  the Tinkar state
-     * @param time   epoch milliseconds of the commit's author time
+     * @param time   epoch milliseconds: the commit's author time, or, for a commit git dates in the same
+     *               second as an earlier commit of the file, the time {@link CommitTimes} gives it
      * @param author the author concept
      * @param module the module concept (repository or Kompendium component)
      * @param path   the path concept (branch)

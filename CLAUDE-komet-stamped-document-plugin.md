@@ -67,7 +67,8 @@ shown. A person's own commit is never marked.
 
 A commit is found by the SHA that the store has for its STAMP. A commit that
 only annotates has none there, and a rebased one has another SHA, so these
-are found by author and author time.
+are found by author and author time: the second of the STAMP's time
+(`Committers.commits`).
 
 Retract… names the commit that recorded an annotation, and the card asks
 whether it has read a commit that only annotates or retracts. Both ask
@@ -75,8 +76,33 @@ whether it has read a commit that only annotates or retracts. Both ask
 the store has. Where an author has several commits in one second, the file's
 own history says which of them annotated it.
 
+### The time of a commit's STAMP
+
+Git dates a commit in whole seconds, and a STAMP's time has milliseconds. A
+STAMP is its five values, and the store keeps one version of a component
+under a STAMP, so two commits of a file by one author in one second would be
+one STAMP, and the later commit's lines would take the place of the earlier
+commit's. So within a second the order of the file's history decides
+(KEC, 2026-12-30, "Order by history"): the first commit of a second has
+git's time, and each further commit of that second is a millisecond after
+the one before it. `CommitTimes` is the one place that says so. The two
+materializers, `GitStampBridge` and `Committers` all ask it, so the store,
+the card's reading of git and the search for a commit by author and time
+agree. A commit that git dates in an earlier second than the commit before
+it keeps git's time.
+
+A document that an earlier build stored with two such commits at one time is
+rebuilt from git when it is next materialized, and the run's note says so.
+Where it cannot be dropped (an edit pending, shared, cited from outside),
+those commits are written again, each at its own time.
+
+To read a document as a commit left it, ask the store for the commit's time
+(`GitDocumentMaterializer.commitTime`), not git.
+
 ## Key Classes
 
+- `CommitTimes`: the time of each commit's STAMP in a file's history
+  (`of`), and git's second for a STAMP's time (`gitTime`).
 - `CommitAuthors`: the file of authors, and the variables for a commit of
   the assistant's work (`assistantsWork`).
 - `ResponsiblePersons`: writes the record (`recordIfAbsent`), reads it
@@ -100,11 +126,19 @@ own history says which of them annotated it.
   names, since a store has one concept for each author. It sets `user.home`
   for the file of authors the materializer reads.
 - `CommittersIT` writes its records with `ResponsiblePersons.recordIfAbsent`,
-  and gives each commit an hour of its own, since two commits of one author
-  in the same second are one STAMP.
+  and gives each commit an hour of its own, since a commit that only
+  annotates is found by its author and second, and two commits of one author
+  in the same second would be found together.
 - `AnnotationCardIT` drives a real card in a shown window under Monocle. It
-  waits for the second to pass after a comment, as a person's hands do: a
-  retraction in the comment's own second has its time, and neither version is
-  the later one. It lets the card's reading end before it closes the card.
+  waits for the second to pass after a comment, as a person's hands do: two
+  comments of one author in one second are both found by author and second,
+  and Retract… then names each commit with the first comment's text. A
+  retraction in the comment's own second no longer needs the wait:
+  `CommitTimes` puts it a millisecond after the comment (tried without the
+  wait on 2026-12-30, and `SameSecondCommitIT`). It lets the card's reading
+  end before it closes the card.
+- `SameSecondCommitIT` gives each test a day of its own and dates its commits
+  with both of git's date variables, since its tests are about commits that
+  git dates in one second.
 - A key test needs the text area on the screen: with no skin it has no key
   handlers of its own (`MarginNoteIT`).
