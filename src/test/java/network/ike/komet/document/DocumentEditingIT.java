@@ -46,6 +46,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -614,7 +615,7 @@ class DocumentEditingIT {
     private void commit(Path dir, String author, String message) throws Exception {
         git(dir, "add", "editing.adoc");
         git(dir, "-c", "user.name=" + author, "-c", "user.email=" + author + "@example.test",
-                "commit", "-q", "--no-gpg-sign", "--date=2026-01-" + String.format("%02d", ++day) + "T00:00:00Z", "-m", message);
+                "commit", "-q", "--no-gpg-sign", "--date=" + LocalDate.of(2026, 1, 1).plusDays(day++) + "T00:00:00Z", "-m", message);
     }
 
     private static String export(PublicId anchor, boolean pending) {
