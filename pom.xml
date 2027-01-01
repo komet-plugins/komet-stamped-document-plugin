@@ -81,6 +81,7 @@
         <!-- source-coloring-core (IKE-Network/ike-issues#1442): the tokenizers the doc build colours
              listings with, which colour the Source view; komet-desktop stages the same version into plugins/. -->
         <source-coloring-core.version>152</source-coloring-core.version>
+        <bpmn-core.version>158</bpmn-core.version>
         <!-- The IKE starter set: the data the integration tests load. Nothing the plugin ships reads it. -->
         <ike-starter-set.version>1-SNAPSHOT</ike-starter-set.version>
         <!-- Using Komet, the IKE user guide's book the help search is tested on; the card's help topic is
@@ -231,6 +232,13 @@
             <groupId>network.ike.docs</groupId>
             <artifactId>source-coloring-core</artifactId>
             <version>${source-coloring-core.version}</version>
+        </dependency>
+        <!-- The figures a drawing made outside Komet comes as (ike-docs bpmn-core, module network.ike.docs.bpmn;
+             IKE-Network/ike-issues#1519), with their writers. Plain Java; komet-desktop stages its jar. -->
+        <dependency>
+            <groupId>network.ike.docs</groupId>
+            <artifactId>bpmn-core</artifactId>
+            <version>${bpmn-core.version}</version>
         </dependency>
         <!-- JavaFX, the incubator RichTextArea, commonmark, glyphs and LifeHash identicons. -->
         <dependency>

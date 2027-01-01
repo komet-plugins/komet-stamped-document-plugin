@@ -124,6 +124,7 @@ public final class TextFigure {
             case DecisionFigure.Polygon p -> new DecisionFigure.Polygon(down(p.points(), dy), p.fill(), p.stroke(), p.role());
             case DecisionFigure.Polyline p -> new DecisionFigure.Polyline(down(p.points(), dy), p.stroke(), p.role());
             case Text t -> new Text(t.x(), t.top() + dy, t.text(), t.size(), t.bold(), t.italic(), t.colour(), t.role());
+            case DecisionFigure.Drawing d -> new DecisionFigure.Drawing(d.x(), d.top() + dy, d.figure());
         };
     }
 

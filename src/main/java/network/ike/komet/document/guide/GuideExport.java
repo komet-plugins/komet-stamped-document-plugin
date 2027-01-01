@@ -15,6 +15,7 @@
  */
 package network.ike.komet.document.guide;
 
+import network.ike.docs.figure.Figure;
 import network.ike.komet.document.DecisionFigure;
 import network.ike.komet.document.DecisionFigureSvg;
 import network.ike.komet.document.IncludeResolver;
@@ -1471,6 +1472,13 @@ public final class GuideExport {
         for (DecisionFigure.Mark mark : figure.marks()) {
             if (mark instanceof DecisionFigure.Text text && !text.text().isBlank()) {
                 words.append(words.isEmpty() ? "" : " ").append(text.text().strip());
+            }
+            if (mark instanceof DecisionFigure.Drawing drawing) {
+                for (Figure.Mark inside : drawing.figure().marks()) {
+                    if (inside instanceof Figure.Text text && !text.text().isBlank()) {
+                        words.append(words.isEmpty() ? "" : " ").append(text.text().strip());
+                    }
+                }
             }
         }
         return words.isEmpty() ? kind : kind + ": " + words;

@@ -161,6 +161,18 @@ public interface StructuredBlockKind {
     }
 
     /**
+     * Whether a text states knowledge that {@link #write} can write. A kind whose text can have a
+     * mistake that keeps all of it from being written says so here: when a discarded edit is taken
+     * back to such a text, the knowledge goes back to what the last text without a mistake stated.
+     *
+     * @param source the block's source
+     * @return false when nothing of it can be written; true by default
+     */
+    default boolean states(Source source) {
+        return true;
+    }
+
+    /**
      * Writes the knowledge a block of this kind states, after the block's text was saved: a
      * decision tree as a version of its tree semantic, an ANF statement as a statement of its block,
      * a complex concept as a version of its specification. The versions are uncommitted, by the edit's
@@ -431,6 +443,17 @@ public interface StructuredBlockKind {
         }
 
         /**
+         * How many lines of the block stand before its content: the attribute line, a title and the
+         * opening fence. By it a kind tells a person which line of the document a line of its
+         * content is ({@link Context#line()}).
+         *
+         * @return the count; 0 for a block with no fence
+         */
+        public int linesBeforeContent() {
+            return fences()[0] + 1;
+        }
+
+        /**
          * The block's whole text with new content between its fences: what an editor's save
          * writes back. The attribute line and fences are kept as they were.
          *
@@ -534,26 +557,29 @@ public interface StructuredBlockKind {
      * @param element the nid of the stored block the control is drawn for, by which what the
      *               block states takes its identity in the knowledge base; empty where the
      *               block is not a stored document's, as on a page or in a preview
+     * @param line   the line of its file that the block begins on, counted from 1 as the Source view
+     *               counts it; 0 where it is not known
      */
     record Context(ViewCalculator view, dev.ikm.komet.framework.view.ViewProperties viewProperties, BlockContext blocks, double base,
-                   java.util.function.Consumer<String> save, java.util.OptionalLong element) {
+                   java.util.function.Consumer<String> save, java.util.OptionalLong element, int line) {
         /** The default base size, when the surface gives none. */
         public static final double DEFAULT_BASE = 14;
 
         /** A context for a block that is not a stored document's. */
         public Context(ViewCalculator view, dev.ikm.komet.framework.view.ViewProperties viewProperties, BlockContext blocks, double base,
                        java.util.function.Consumer<String> save) {
-            this(view, viewProperties, blocks, base, save, java.util.OptionalLong.empty());
+            this(view, viewProperties, blocks, base, save, java.util.OptionalLong.empty(), 0);
         }
 
         /**
          * This context, for the stored block a control is drawn for.
          *
-         * @param nid the stored block's nid
+         * @param nid  the stored block's nid
+         * @param line the line of its file that the block begins on, counted from 1; 0 when it is not known
          * @return the context
          */
-        public Context about(long nid) {
-            return new Context(view, viewProperties, blocks, base, save, java.util.OptionalLong.of(nid));
+        public Context about(long nid, int line) {
+            return new Context(view, viewProperties, blocks, base, save, java.util.OptionalLong.of(nid), line);
         }
 
         /** A context with no interactive view: the concepts a block shows carry no status or popout. */

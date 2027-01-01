@@ -18,6 +18,8 @@ package network.ike.komet.document;
 import java.util.Collections;
 import java.util.List;
 
+import network.ike.docs.figure.Figure;
+
 /**
  * A decision-tree figure as marks on a page: rectangles, circles, polygons, polylines and text,
  * each at a place in the figure's own units, each with its paint and a role naming what it stands
@@ -52,7 +54,7 @@ public record DecisionFigure(double width, double height, String role, List<Mark
     }
 
     /** One mark of the figure. Every colour is a CSS hex string; a {@code null} fill is none. */
-    public sealed interface Mark permits Rect, Circle, Polygon, Polyline, Text {
+    public sealed interface Mark permits Rect, Circle, Polygon, Polyline, Text, Drawing {
         /** What the mark stands for: the SVG class, which a test reads back. */
         String role();
     }
@@ -80,5 +82,28 @@ public record DecisionFigure(double width, double height, String role, List<Mark
      */
     public record Text(double x, double top, String text, double size, boolean bold, boolean italic, String colour,
                        String role) implements Mark {
+    }
+
+    /**
+     * A whole drawing made outside Komet, whose top-left corner is at {@code (x, top)}: a figure of
+     * {@code bpmn-core}, which the documentation build draws too. Each writer hands it to that
+     * library's own writer, so what its marks have and these do not, such as a turned line of text
+     * or a rounded corner, is drawn as the library draws it.
+     */
+    public record Drawing(double x, double top, Figure figure) implements Mark {
+        @Override
+        public String role() {
+            return figure.role();
+        }
+    }
+
+    /**
+     * A drawing made outside Komet, as a figure that a document's surface and its pages take.
+     *
+     * @param figure the drawing
+     * @return a figure of the same size, with the drawing as its one mark
+     */
+    public static DecisionFigure of(Figure figure) {
+        return new DecisionFigure(figure.width(), figure.height(), figure.role(), List.of(new Drawing(0, 0, figure)));
     }
 }

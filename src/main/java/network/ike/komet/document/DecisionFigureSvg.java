@@ -25,6 +25,8 @@ import network.ike.komet.document.DecisionFigure.Rect;
 import network.ike.komet.document.DecisionFigure.Stroke;
 import network.ike.komet.document.DecisionFigure.Text;
 
+import network.ike.docs.figure.FigureSvg;
+
 /**
  * A {@link DecisionFigure} as one self-contained SVG document: a {@code viewBox} the figure's
  * size, every mark an element whose {@code class} is the mark's role, text in the sans face the
@@ -91,6 +93,8 @@ public final class DecisionFigureSvg {
                     }
                     sb.append(" fill=\"").append(t.colour()).append("\">").append(escape(t.text())).append("</text>");
                 }
+                case DecisionFigure.Drawing d -> sb.append("<g transform=\"translate(").append(n(d.x())).append(' ')
+                        .append(n(d.top())).append(")\">\n").append(FigureSvg.write(d.figure())).append("</g>");
             }
             sb.append('\n');
         }

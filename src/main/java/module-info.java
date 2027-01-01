@@ -45,6 +45,8 @@ module komet.stamped.document {
     requires stamp.adoc.core;
     // The tokenizers the Source view colours a document's lines with, as the doc build colours listings (IKE-Network/ike-issues#1442).
     requires network.ike.docs.coloring;
+    // A drawing made with ike-docs' figures, such as a process, which a block kind hands the surface.
+    requires transitive network.ike.docs.bpmn;
     requires network.ike.docs.linebreak.asciidoctor;
     // The AsciiDoc engine the export of an HL7 guide converts a document with: the engine the line breaks are read with.
     requires org.asciidoctor.asciidoctorj.api;

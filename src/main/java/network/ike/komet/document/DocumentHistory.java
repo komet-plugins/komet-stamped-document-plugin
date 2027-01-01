@@ -240,6 +240,13 @@ public final class DocumentHistory {
         return from(orders, raw);
     }
 
+    /** @return the times at which a commit changed a line, the latest first */
+    List<Long> times() {
+        return versions.values().stream().flatMap(List::stream).filter(version -> version.stamp() != null)
+                .map(version -> version.stamp().time()).filter(time -> time != Long.MAX_VALUE).distinct()
+                .sorted(Comparator.reverseOrder()).toList();
+    }
+
     /** @return a line's versions, oldest first; empty when the history does not know the line */
     public List<Version> versions(long lineNid) {
         return versions.getOrDefault(lineNid, List.of());

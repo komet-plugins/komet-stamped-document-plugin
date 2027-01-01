@@ -25,6 +25,8 @@ import network.ike.komet.document.DecisionFigure.Rect;
 import network.ike.komet.document.DecisionFigure.Stroke;
 import network.ike.komet.document.DecisionFigure.Text;
 
+import network.ike.docs.figure.FigureTypst;
+
 /**
  * A {@link DecisionFigure} as Typst code: one {@code box} the figure's size, in points, and
  * inside it every mark {@code place}d at its coordinates, so the print pipeline draws the figure
@@ -83,6 +85,8 @@ public final class DecisionFigureTypst {
                     }
                     sb.append(", fill: ").append(rgb(t.colour())).append(", \"").append(escape(t.text())).append("\"))");
                 }
+                case DecisionFigure.Drawing d -> sb.append("place(dx: ").append(pt(d.x())).append(", dy: ").append(pt(d.top()))
+                        .append(", [\n").append(FigureTypst.write(d.figure())).append("])");
             }
             sb.append('\n');
         }

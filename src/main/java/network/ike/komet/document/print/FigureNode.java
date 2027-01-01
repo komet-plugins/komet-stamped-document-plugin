@@ -32,7 +32,10 @@ import javafx.scene.text.Font;
 import javafx.scene.text.FontPosture;
 import javafx.scene.text.FontWeight;
 import javafx.scene.text.Text;
+import javafx.scene.transform.Rotate;
 import javafx.scene.transform.Scale;
+import javafx.scene.transform.Translate;
+import network.ike.docs.figure.Figure;
 import network.ike.komet.document.DecisionFigure;
 
 /**
@@ -100,7 +103,66 @@ public final class FigureNode {
                 text.setFill(paint(t.colour()));
                 yield text;
             }
+            case DecisionFigure.Drawing d -> {
+                Group marks = new Group();
+                for (Figure.Mark inside : d.figure().marks()) {
+                    marks.getChildren().add(node(inside, family));
+                }
+                marks.getTransforms().add(new Translate(d.x(), d.top()));
+                yield marks;
+            }
         };
+    }
+
+    /** A mark of a drawing made outside Komet, drawn as {@code FigureSvg} and {@code FigureTypst} draw it. */
+    private static Node node(Figure.Mark mark, String family) {
+        return switch (mark) {
+            case Figure.Rect r -> {
+                Rectangle shape = new Rectangle(r.x(), r.y(), r.w(), r.h());
+                shape.setArcWidth(2 * r.radius());
+                shape.setArcHeight(2 * r.radius());
+                styled(shape, r.fill(), r.stroke());
+                if (r.fill() != null && r.opacity() < 1) {
+                    shape.setFill(Color.web(r.fill(), r.opacity()));
+                }
+                yield shape;
+            }
+            case Figure.Circle c -> styled(new Circle(c.cx(), c.cy(), c.r()), c.fill(), c.stroke());
+            case Figure.Polygon p -> styled(new Polygon(p.points()), p.fill(), p.stroke());
+            case Figure.Polyline p -> {
+                Polyline shape = new Polyline(p.points());
+                shape.setStrokeLineCap(StrokeLineCap.ROUND);
+                shape.setStrokeLineJoin(StrokeLineJoin.ROUND);
+                yield styled(shape, null, p.stroke());
+            }
+            case Figure.Text t -> {
+                Text text = new Text(t.text());
+                text.setTextOrigin(VPos.TOP);
+                text.setFont(Font.font(family, t.bold() ? FontWeight.BOLD : FontWeight.NORMAL,
+                        t.italic() ? FontPosture.ITALIC : FontPosture.REGULAR, t.size()));
+                text.setFill(paint(t.colour()));
+                text.setUnderline(t.link() != null);
+                double width = text.getLayoutBounds().getWidth();
+                text.setX(t.x() - switch (t.anchor()) {
+                    case START -> 0;
+                    case MIDDLE -> width / 2;
+                    case END -> width;
+                });
+                text.setY(t.top());
+                if (t.turned()) {
+                    text.getTransforms().add(new Rotate(-90, t.x(), t.top()));
+                }
+                yield text;
+            }
+        };
+    }
+
+    private static Shape styled(Shape shape, String fill, Figure.Stroke stroke) {
+        styled(shape, fill, stroke == null ? null : DecisionFigure.Stroke.solid(stroke.colour(), stroke.width()));
+        if (stroke != null && stroke.dashed()) {
+            shape.getStrokeDashArray().setAll(stroke.dash(), stroke.dash());
+        }
+        return shape;
     }
 
     private static Shape styled(Shape shape, String fill, DecisionFigure.Stroke stroke) {

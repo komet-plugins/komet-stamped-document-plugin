@@ -164,6 +164,24 @@ public final class BlockKnowledge {
     }
 
     /**
+     * Whether the version of a component that is not yet committed is one that a block's write
+     * wrote. Such a version states what the block stated, whatever the block's text says since.
+     *
+     * @param block     the nid of the block's element semantic
+     * @param component the component
+     * @return whether the component has an uncommitted version that the block wrote
+     */
+    public static synchronized boolean wrote(long block, PublicId component) {
+        Optional<UUID> blockId = uuidOf(block);
+        if (blockId.isEmpty() || !(EntityHandle.get(block).orNull() instanceof dev.ikm.tinkar.entity.SemanticEntity<?> element)) {
+            return false;
+        }
+        UUID written = component.asUuidArray()[0];
+        return load(PrimitiveData.publicId(element.referencedComponentNid())).entries.stream()
+                .anyMatch(entry -> entry.block().equals(blockId.get()) && entry.component().equals(written) && !pendingVersions(entry).isEmpty());
+    }
+
+    /**
      * Before a block is written: notes whether knowledge an earlier edit of the block wrote is
      * still pending, since the write may rewrite or cancel it without adding anything.
      */
@@ -335,6 +353,7 @@ public final class BlockKnowledge {
     /**
      * Writes again the blocks whose knowledge was pending before the edit just discarded, from
      * their text as it now reads, so the pending versions state what the document states again.
+     * Where that text has a mistake and states nothing, it is the last text that stated something.
      * Call after {@link DocumentEditor#cancel}, off the JavaFX thread.
      *
      * @param anchor the document anchor's id
@@ -356,8 +375,17 @@ public final class BlockKnowledge {
             if (kind.isEmpty()) {
                 continue;
             }
-            write(anchor, kind.get(), StructuredBlocks.source(document.get(), block.get()), one.block(), Optional.of(one.discarded()), view,
-                    as(one.author(), edit)).ifPresent(written::add);
+            StructuredBlockKind.Source source = StructuredBlocks.source(document.get(), block.get());
+            if (!kind.get().states(source)) {
+                // a mistake was saved before the edit: the pending version was what the block stated before the mistake
+                Optional<StructuredBlockKind.Source> before = StructuredBlocks.committedTexts(one.block())
+                        .map(StructuredBlockKind.Source::of).filter(kind.get()::states).findFirst();
+                if (before.isEmpty()) {
+                    continue;
+                }
+                source = before.get();
+            }
+            write(anchor, kind.get(), source, one.block(), Optional.of(one.discarded()), view, as(one.author(), edit)).ifPresent(written::add);
         }
         return List.copyOf(written);
     }

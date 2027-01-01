@@ -33,6 +33,7 @@ import java.util.Optional;
 import java.util.ServiceLoader;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
 
 /**
  * The structured block kinds the surface knows, by style (IKE-Network/ike-issues#1312): the kinds
@@ -171,6 +172,55 @@ public final class StructuredBlocks {
         List<String> lines = lines(document, block).stream().map(StoredLine::text).toList();
         String parameters = StructuredBlockKind.Source.of(String.join("\n", lines)).parameters();
         return new StructuredBlockKind.Source(parameters.isEmpty() ? block.parameters() : parameters, lines);
+    }
+
+    /**
+     * The line of its file that a block begins on, as the Source view numbers the file's lines.
+     *
+     * @param document the document the block is in
+     * @param block    the block
+     * @return the line, counted from 1; 0 for a block with no line
+     */
+    static int firstLine(StoredDocument document, StoredBlock block) {
+        List<StoredLine> lines = lines(document, block);
+        if (lines.isEmpty()) {
+            return 0;
+        }
+        for (int i = 0; i < document.lines().size(); i++) {
+            if (document.lines().get(i).nid() == lines.getFirst().nid()) {
+                return i + 1;
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * The text a block had at each commit of its document, the latest first. A kind reads by it
+     * what a block stated before an edit left it with a mistake, since what the block stated
+     * then is what a repair revises. Each text is read when it is asked for.
+     *
+     * @param block the nid of the block's element semantic
+     * @return the texts, each different from the one before it; none for a block never committed
+     */
+    public static Stream<String> committedTexts(long block) {
+        if (!(EntityHandle.get(block).orNull() instanceof SemanticEntity<?> element)) {
+            return Stream.empty();
+        }
+        PublicId anchor = PrimitiveData.publicId(element.referencedComponentNid());
+        Optional<StoredDocument> latest = GitDocumentMaterializer.load(anchor, false);
+        if (latest.isEmpty()) {
+            return Stream.empty();
+        }
+        String[] before = {null};
+        return Stream.concat(Stream.of(latest),
+                        DocumentHistory.load(latest.get(), false).times().stream().map(time -> GitDocumentMaterializer.load(anchor, false, time)))
+                .flatMap(document -> document.flatMap(d -> Optional.ofNullable(d.blocks().get(block))
+                        .map(stored -> String.join("\n", source(d, stored).lines()))).stream())
+                .filter(text -> {
+                    boolean another = !text.equals(before[0]);
+                    before[0] = text;
+                    return another;
+                });
     }
 
     /**
