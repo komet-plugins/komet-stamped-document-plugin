@@ -82,7 +82,7 @@
         <!-- source-coloring-core (IKE-Network/ike-issues#1442): the tokenizers the doc build colours
              listings with, which colour the Source view; komet-desktop stages the same version into plugins/. -->
         <source-coloring-core.version>152</source-coloring-core.version>
-        <bpmn-core.version>158</bpmn-core.version>
+        <bpmn-core.version>159</bpmn-core.version>
         <!-- The IKE starter set: the data the integration tests load. Nothing the plugin ships reads it. -->
         <ike-starter-set.version>1-SNAPSHOT</ike-starter-set.version>
         <!-- Using Komet, the IKE user guide's book the help search is tested on; the card's help topic is
