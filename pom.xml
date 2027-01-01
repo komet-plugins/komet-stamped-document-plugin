@@ -76,8 +76,9 @@
              engine of semantic line breaks and Asciidoctor as its authority, the same two the doc build's tool
              runs, behind Semantic Line Breaks and the save preference; komet-desktop stages the same version
              into plugins/, with ike-docs' two AsciidoctorJ 4 modules. Named here so the engine stamp-adoc-core
-             reaches is this one too. -->
-        <semantic-linebreak.version>153</semantic-linebreak.version>
+             reaches is this one too. Never below 156: an earlier reader does not return from a heading inside a
+             block (IKE-Network/ike-issues#1504). -->
+        <semantic-linebreak.version>158</semantic-linebreak.version>
         <!-- source-coloring-core (IKE-Network/ike-issues#1442): the tokenizers the doc build colours
              listings with, which colour the Source view; komet-desktop stages the same version into plugins/. -->
         <source-coloring-core.version>152</source-coloring-core.version>
